@@ -36,6 +36,7 @@ DB: `data/altscan/altscan.db` (gitignored). Tuỳ chọn `ALTSCAN_TELEGRAM_CHAT_
    ```bash
    deploy/altscan/push.sh root@<IP> --env
    ```
+   Có nhiều SSH key trên Mac thì chỉ định key: `ALTSCAN_SSH_KEY=~/.ssh/<key> deploy/altscan/push.sh root@<IP> --env`.
    Script copy code (không gồm `.env`, chỉ copy các dòng `TELEGRAM_*` khi có `--env`) rồi chạy `setup_vps.sh`:
    ping Binance (dừng nếu bị chặn), khoá bảo mật máy (`harden_vps.sh`), tạo swap 1G, user `altscan`, venv, chạy test, cài systemd `altscan.service`
    ở chế độ **`--dry-run`**: chỉ ghi log, chưa gửi Telegram.
