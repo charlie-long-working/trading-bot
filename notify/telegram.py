@@ -78,4 +78,6 @@ def send_message(
             return False, f"Telegram API: {r.status_code} - {body}"
         return True, None
     except Exception as e:
-        return False, str(e)
+        # requests errors embed the URL (…/bot<TOKEN>/sendMessage): never let the token reach logs,
+        # including public GitHub Actions logs of this public repo.
+        return False, str(e).replace(token, "<TELEGRAM_BOT_TOKEN>")
