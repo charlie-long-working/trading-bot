@@ -17,6 +17,12 @@ class Config:
     top_n: int = 300
     min_quote_vol: float = 2e6          # USDT, 24h
     min_age_days: int = 14
+    # "small" tier: every other COIN perp (below min_quote_vol or beyond top_n). Own thresholds,
+    # no 15m data (keeps openInterestHist under Binance's 1000 req / 5 min per IP).
+    small_tier: bool = True
+    small_min_quote_vol: float = 0.0
+    small_hot_breakout: Optional[float] = None    # set by calibrate (None = digest only)
+    small_hot_combo: Optional[float] = None
     # data
     kline_limit: int = 499              # 1h bars (~20.8 days), weight 2
     oi_limit: int = 72                  # 1h OI points

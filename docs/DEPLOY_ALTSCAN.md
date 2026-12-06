@@ -10,6 +10,11 @@ Dự kiến chạy khoảng 2 tháng trong sóng altcoin, xong thì xoá VPS.
 | **C** Mạnh vs BTC | dẫn dắt | hạng RS vs BTC 24h/3d/7d, EMA20>50 4h, RSI 4h 55–75 |
 | **X** Tổng hợp | | 0.5·max(A,B) + 0.2·min(A,B) + 0.3·C − phạt (funding nóng, đã chạy +30%, RSI>80) |
 
+**Universe:** mọi coin perp USDT-M đang giao dịch (khoảng 513, đã bỏ BTC/ETH/stable/vàng và coin mới dưới 14 ngày).
+Nhóm **chính** = top 300 có volume ≥ $2M/24h: có HOT, trigger 15m (shadow). Nhóm **coin nhỏ** = phần còn lại: được chấm
+điểm, xếp hạng RS so với nhóm chính, hiện ở mục 🧊 trong digest. Hiệu chỉnh 30 ngày cho thấy nhóm này không có quy tắc
+HOT nào có EV dương (nền chỉ 2.8%), nên `small_hot_breakout` / `small_hot_combo` = None (chỉ digest).
+
 **⏱ Trigger nến 15m (điểm F):** mỗi vòng chạy 10 giây sau khi nến 15m đóng. F = nến 15m đóng trên đỉnh 72h/24h,
 volume 15m gấp nhiều lần, OI 1h tăng, nến đóng gần đỉnh; chỉ báo khi nến 1h đã đóng gần nhất có X hoặc C đủ cao
 (bối cảnh). Ngưỡng trong `altscan/config.py` (`hot_fast`, `fast_ctx_x`, `fast_ctx_c`), hiệu chỉnh bằng

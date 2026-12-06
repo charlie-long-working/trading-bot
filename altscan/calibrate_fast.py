@@ -104,10 +104,11 @@ def main(argv=None) -> int:
     else:
         d1 = pickle.loads(c1.CACHE.read_bytes())
     p1 = c1.build_panel(d1, cfg)
+    p1 = p1[p1["tier"] == "main"]
 
     if a.refresh or not CACHE15.exists():
         t0 = time.time()
-        syms = [c.symbol for c in d1["coins"]]
+        syms = [c.symbol for c in d1["coins"] if getattr(c, "tier", "main") == "main"]
         d15 = download15(client, cfg, syms)
         CACHE15.write_bytes(pickle.dumps(d15))
         print(f"15m data: {len(d15['raw'])} symbols in {time.time() - t0:.0f}s, errors {len(d15['errors'])}")

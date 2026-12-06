@@ -126,7 +126,22 @@ def hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
     """
     Which instant-alert rule fires per row ("" = none). Priority B → F → X → A → C.
     Single source of truth for live alerts and calibrate.py / calibrate_fast.py.
+    Rows with tier == "small" use the small-tier thresholds (B and X only, no 15m trigger).
     """
+    if "tier" in df and (df["tier"] == "small").any():
+        from dataclasses import replace
+        small = (df["tier"] == "small").to_numpy()
+        out = pd.Series("", index=df.index, dtype=object)
+        if (~small).any():
+            out[~small] = _hot_kind(df[~small], cfg).to_numpy()
+        scfg = replace(cfg, hot_breakout=cfg.small_hot_breakout, hot_combo=cfg.small_hot_combo,
+                       hot_fast=None, hot_accum=None, hot_rs=None)
+        out[small] = _hot_kind(df[small], scfg).to_numpy()
+        return out
+    return _hot_kind(df, cfg)
+
+
+def _hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
     out = pd.Series("", index=df.index, dtype=object)
     chg24 = df["chg_24h"].fillna(0) if "chg_24h" in df else pd.Series(0.0, index=df.index)
 

@@ -160,8 +160,12 @@ class UniverseTests(unittest.TestCase):
         tickers = [{"symbol": x["symbol"], "quoteVolume": "5000000"} for x in info["symbols"]]
         tickers[-1]["quoteVolume"] = "1000"
         u = build_universe(info, tickers, CFG, now_ms=now)
-        self.assertEqual(sorted(c.symbol for c in u), ["1000PEPEUSDT", "SOLUSDT"])
+        tiers = {c.symbol: c.tier for c in u}
+        self.assertEqual(tiers, {"1000PEPEUSDT": "main", "SOLUSDT": "main", "THINUSDT": "small"})
         self.assertEqual(u[0].sectors, ["AI"])
+        from dataclasses import replace
+        u2 = build_universe(info, tickers, replace(CFG, small_tier=False), now_ms=now)
+        self.assertEqual(sorted(c.symbol for c in u2), ["1000PEPEUSDT", "SOLUSDT"])
 
 
 class _Strict(HTMLParser):
@@ -348,6 +352,37 @@ class ShadowModeTests(unittest.TestCase):
             self.assertIn("shadow", msg)
             self.assertIn("Tín hiệu 24h qua: 1", msg)
             st.close()
+
+
+class TierTests(unittest.TestCase):
+    def test_small_tier_uses_own_thresholds(self):
+        from dataclasses import replace
+        row = dict(A=0.0, B=96.0, C=50.0, X=72.0, chg_24h=5.0, F=0.0)
+        df = pd.DataFrame([{**row, "tier": "main"}, {**row, "tier": "small"}], index=["M", "S"])
+        k = hot_kind(df, CFG)                      # small thresholds None → digest only
+        self.assertEqual((k["M"], k["S"]), ("B", ""))
+        k2 = hot_kind(df, replace(CFG, small_hot_breakout=95.0))
+        self.assertEqual(k2["S"], "B")
+
+    def test_small_coins_do_not_shift_main_rs(self):
+        rows = pd.DataFrame({"rs_24h": [5, 1, -3, 50], "rs_72h": [10, 0, -5, 60], "rs_168h": [20, 2, -1, 70]},
+                            index=["A", "B", "C", "S"])
+        main = pd.Series([True, True, True, False], index=rows.index)
+        with_small = snapshot_rs_rank(rows, main=main)
+        alone = snapshot_rs_rank(rows.loc[["A", "B", "C"]])
+        for s in "ABC":
+            self.assertAlmostEqual(with_small[s], alone[s])
+        self.assertAlmostEqual(with_small["S"], 1.0)
+
+    def test_digest_has_small_section(self):
+        t, btc = MessageAndStoreTests()._table()
+        t["tier"] = ["main", "main", "small"]
+        t["qv24"] = [5e6, 4e6, 3e5]
+        blocks = format_digest(t, btc, CFG)
+        for b in blocks:
+            assert_html(b)
+        self.assertTrue(any("Coin nhỏ" in b for b in blocks))
+        self.assertIn("🧊", format_hot("CUSDT", t.loc["CUSDT"], "X"))
 
 
 def hourly_end(kl):

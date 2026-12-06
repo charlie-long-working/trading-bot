@@ -57,13 +57,16 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
     fund = funding_map(client.premium_index())
     errors: Dict[str, str] = {}
 
+    tiers = {c.symbol: c.tier for c in coins}
+
     def one(sym: str):
         kl = client.klines(sym, "1h", cfg.kline_limit)
         if sym == "BTCUSDT":
             return kl, None, None, None
         oi = client.oi_hist(sym, "1h", cfg.oi_limit)
-        kl15 = client.klines(sym, "15m", cfg.kline15_limit) if cfg.hot_fast is not None else None
-        oi15 = client.oi_hist(sym, "15m", cfg.oi15_limit) if cfg.hot_fast is not None else None
+        fast = cfg.hot_fast is not None and tiers.get(sym) == "main"   # 15m only for the main tier
+        kl15 = client.klines(sym, "15m", cfg.kline15_limit) if fast else None
+        oi15 = client.oi_hist(sym, "15m", cfg.oi15_limit) if fast else None
         return kl, oi, kl15, oi15
 
     raw = fetch_many([c.symbol for c in coins] + ["BTCUSDT"], one, cfg.workers,
@@ -78,7 +81,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
         if c.symbol not in raw:
             continue
         kl, oi, kl15, oi15 = raw[c.symbol]
-        if len(kl) < 200:
+        if len(kl) < 200:   # listed < ~8 days of 1h bars
             errors[c.symbol] = f"only {len(kl)} bars"
             continue
         klines[c.symbol] = kl
@@ -86,6 +89,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
         last = f.iloc[-1].copy()
         prev = f.iloc[-2]
         last["symbol"] = c.symbol
+        last["tier"] = c.tier
         last["bar_time"] = f.index[-1]
         # breakout on the last *closed* bar counts too (forming bar volume is partial)
         last["_prev"] = prev
@@ -105,7 +109,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
         raise RuntimeError("no symbol scanned")
     table = pd.DataFrame([r.drop("_prev") for r in rows]).set_index("symbol")
     prev = pd.DataFrame([r["_prev"] for r in rows], index=table.index)
-    table["rs_rank"] = snapshot_rs_rank(table)
+    table["rs_rank"] = snapshot_rs_rank(table, main=table["tier"] == "main")
     prev["rs_rank"] = table["rs_rank"]
     scored = score_frame(table)
     prev_scored = score_frame(prev)

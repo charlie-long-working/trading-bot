@@ -16,13 +16,15 @@ class Coin:
     sectors: List[str] = field(default_factory=list)
     quote_volume: float = 0.0
     onboard_ms: int = 0
+    tier: str = "main"          # main = top_n with ≥ min_quote_vol; small = the rest
 
 
 def build_universe(exchange_info: dict, tickers: List[dict], cfg: Config = CFG,
                    now_ms: Optional[int] = None) -> List[Coin]:
     """
     Keep COIN-type PERPETUAL USDT contracts that are TRADING, older than `min_age_days`,
-    not BTC/ETH/stables, with 24h quote volume ≥ `min_quote_vol`; return the top `top_n`.
+    not BTC/ETH/stables. Tier "main" = top `top_n` with 24h quote volume ≥ `min_quote_vol`;
+    with `small_tier`, every other coin (≥ `small_min_quote_vol`) is returned as tier "small".
     Excludes TradFi perps (stocks, commodities, FX), index contracts and quarterlies.
     """
     now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
@@ -39,12 +41,19 @@ def build_universe(exchange_info: dict, tickers: List[dict], cfg: Config = CFG,
         if int(s.get("onboardDate") or 0) > min_onboard:
             continue
         qv = vol.get(s["symbol"], 0.0)
-        if qv < cfg.min_quote_vol:
+        if qv < (cfg.small_min_quote_vol if cfg.small_tier else cfg.min_quote_vol):
             continue
         sectors = [t for t in (s.get("underlyingSubType") or []) if t not in GENERIC_SECTORS]
         coins.append(Coin(s["symbol"], base, sectors, qv, int(s.get("onboardDate") or 0)))
     coins.sort(key=lambda c: -c.quote_volume)
-    return coins[: cfg.top_n]
+    main = [c for c in coins if c.quote_volume >= cfg.min_quote_vol][: cfg.top_n]
+    if not cfg.small_tier:
+        return main
+    main_set = {c.symbol for c in main}
+    small = [c for c in coins if c.symbol not in main_set]
+    for c in small:
+        c.tier = "small"
+    return main + small
 
 
 def funding_map(premium_index: List[dict]) -> Dict[str, float]:

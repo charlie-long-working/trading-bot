@@ -67,6 +67,8 @@ def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = N
         lines.insert(1, f"⏱ Nến 15m: F {r['F']:.0f} · phá {brk} · vol 15m x{r.get('vol_x15', float('nan')):.1f} · "
                         f"OI 1h {pct(r.get('oi15_chg_1h'))} · 15m {pct(r.get('chg_15m'))}")
     extra = []
+    if r.get("tier") == "small":
+        extra.append(f"🧊 Coin thanh khoản thấp (vol 24h {usd(r.get('qv24'))}): trượt giá cao, dễ bị làm giá")
     if r.get("sectors"):
         extra.append(f"Nhóm: {h(r['sectors'])}")
     if r.get("tags"):
@@ -94,14 +96,22 @@ def _line(i: int, s: str, r: pd.Series, key: str) -> str:
             + (f" · ⚠️{h(r['tags'])}" if r.get("tags") else ""))
 
 
+def usd(x) -> str:
+    if _nan(x):
+        return "—"
+    return f"${x / 1e6:.1f}M" if x >= 1e6 else f"${x / 1e3:.0f}k"
+
+
 def format_digest(table: pd.DataFrame, btc: pd.Series, cfg, hot_last: int = 0,
                   track: Optional[Dict[str, float]] = None) -> List[str]:
-    t = table
-    up = (t["chg_24h"] > 0).mean() * 100
+    small = table[table["tier"] == "small"] if "tier" in table else table.iloc[:0]
+    t = table[table["tier"] != "small"] if "tier" in table else table
+    up = (table["chg_24h"] > 0).mean() * 100
     top30 = t.sort_values("X", ascending=False).head(30)
     sec = Counter(x.strip() for s in top30["sectors"] for x in str(s).split(",") if x.strip())
     head = [
-        f"📊 <b>ALTSCAN digest</b> · {now_vn():%d/%m %H:%M} VN · {len(t)} coin",
+        f"📊 <b>ALTSCAN digest</b> · {now_vn():%d/%m %H:%M} VN · {len(t)} coin"
+        + (f" + {len(small)} coin nhỏ" if len(small) else ""),
         f"BTC 24h {pct(btc.get('chg_24h'))} · 4h {pct(btc.get('chg_4h'))} · "
         f"Alt tăng 24h: {up:.0f}% · HOT {cfg.digest_every_h}h qua: {hot_last}",
     ]
@@ -123,6 +133,10 @@ def format_digest(table: pd.DataFrame, btc: pd.Series, cfg, hot_last: int = 0,
         note = " · theo dõi, chưa gửi riêng" if k == "F" and cfg.fast_mode != "alert" else ""
         blocks.append(f"<b>{KIND_ICON[k]} {h(KIND_LABEL[k])} ({k})</b>{note}\n" + "\n".join(
             _line(i + 1, s, r, k) for i, (s, r) in enumerate(rows.iterrows())))
+    if len(small):
+        rows = small.sort_values("X", ascending=False).head(cfg.digest_per_kind)
+        blocks.append("<b>🧊 Coin nhỏ (ngoài top, thanh khoản thấp)</b> · chỉ để theo dõi\n" + "\n".join(
+            _line(i + 1, s, r, "X") + f" · thanh khoản {usd(r.get('qv24'))}/24h" for i, (s, r) in enumerate(rows.iterrows())))
     blocks.append(FOOTER)
     return blocks
 

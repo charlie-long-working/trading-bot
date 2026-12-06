@@ -185,9 +185,47 @@ def rs_rank(rs: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     return total
 
 
-def snapshot_rs_rank(rows: pd.DataFrame) -> pd.Series:
-    """Live: rows = one row per symbol (index symbol) → rs_rank Series."""
+def _pct_vs(ref: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Percentile of each x within the reference sample (NaN-aware)."""
+    ref = np.sort(ref[~np.isnan(ref)])
+    if len(ref) == 0:
+        return np.zeros(len(x))
+    out = np.searchsorted(ref, x, side="right") / len(ref)
+    return np.where(np.isnan(x), 0.0, out)
+
+
+def snapshot_rs_rank(rows: pd.DataFrame, main: Optional[pd.Series] = None) -> pd.Series:
+    """
+    Live: rows = one row per symbol (index symbol) → rs_rank Series.
+    `main` (bool mask): rank main-tier coins among themselves (as calibrated) and place
+    other coins on the main-tier distribution, so adding small coins never shifts main scores.
+    """
     total = pd.Series(0.0, index=rows.index)
+    if main is None:
+        main = pd.Series(True, index=rows.index)
     for k, w in RS_WEIGHTS.items():
-        total += rows[k].rank(pct=True).fillna(0) * w
+        r = pd.Series(0.0, index=rows.index)
+        r[main] = rows.loc[main, k].rank(pct=True).fillna(0)
+        if (~main).any():
+            r[~main] = _pct_vs(rows.loc[main, k].to_numpy(float), rows.loc[~main, k].to_numpy(float))
+        total += r * w
+    return total
+
+
+def rs_rank_tiered(rs: Dict[str, pd.DataFrame], main_cols) -> pd.DataFrame:
+    """Panel version of snapshot_rs_rank: main columns ranked per row, others vs main per row."""
+    main_cols = [c for c in rs["rs_24h"].columns if c in set(main_cols)]
+    other = [c for c in rs["rs_24h"].columns if c not in set(main_cols)]
+    total = rs_rank({k: v[main_cols] for k, v in rs.items()})
+    if other:
+        extra = pd.DataFrame(0.0, index=total.index, columns=other)
+        for k, w in RS_WEIGHTS.items():
+            m = rs[k][main_cols].reindex(total.index).to_numpy(float)
+            valid = (~np.isnan(m)).sum(axis=1)
+            for col in other:
+                x = rs[k][col].reindex(total.index).to_numpy(float)
+                cnt = (m <= x[:, None]).sum(axis=1)
+                pct = np.where(valid > 0, cnt / np.maximum(valid, 1), 0.0)
+                extra[col] += np.where(np.isnan(x), 0.0, pct) * w
+        total = total.join(extra)
     return total

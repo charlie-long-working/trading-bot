@@ -25,7 +25,7 @@ import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
 from altscan.config import CFG, DATA_DIR, Config
-from altscan.features import RS_WEIGHTS, add_btc_context, hourly_features, rs_rank
+from altscan.features import RS_WEIGHTS, add_btc_context, hourly_features, rs_rank_tiered
 from altscan.score import hot_kind, score_frame
 from altscan.universe import build_universe
 from data_loaders.binance_futures import BinanceFutures, fetch_many
@@ -99,8 +99,9 @@ def build_panel(data: dict, cfg: Config) -> pd.DataFrame:
                      cfg.horizon_h, cfg.win_pct, cfg.loss_pct)
         o.index = f.index
         feats[c.symbol] = f.join(o)
+    tier = {c.symbol: getattr(c, "tier", "main") for c in data["coins"]}
     rs = {k: pd.DataFrame({s: f[k] for s, f in feats.items()}) for k in RS_WEIGHTS}
-    rank = rs_rank(rs)
+    rank = rs_rank_tiered(rs, [s for s in feats if tier.get(s) == "main"])
     rows = []
     for s, f in feats.items():
         f = f.copy()
@@ -108,6 +109,7 @@ def build_panel(data: dict, cfg: Config) -> pd.DataFrame:
         f = f.dropna(subset=["oi_chg_24h", "bbw_pct", "vol24_ratio", "rsi_4h", "ema50_4h"])
         sc = score_frame(f)
         sc["symbol"] = s
+        sc["tier"] = tier.get(s, "main")
         rows.append(sc)
     return pd.concat(rows).reset_index().rename(columns={"index": "open_time"})
 
@@ -195,6 +197,41 @@ def policy_section(p: pd.DataFrame, cfg: Config) -> List[str]:
             "hiệu quả thật đo bằng tracker khi chạy live.", ""]
 
 
+def small_tier_section(ps: pd.DataFrame, cfg: Config) -> List[str]:
+    """Grid of small-tier HOT rules ((B ≥ b & 24h < cap) or X ≥ x) → pick the best EV at ≤ 3/day."""
+    from dataclasses import replace
+    d = ps.dropna(subset=["win"])
+    bw, bl = d["win"].mean() * 100, d["loss"].mean() * 100
+    rows = []
+    for b in (None, 85, 90, 95):
+        for x in (None, 70, 75, 80, 85):
+            if b is None and x is None:
+                continue
+            c = replace(cfg, small_hot_breakout=b, small_hot_combo=x)
+            st = policy_stats(ps, c)
+            rows.append({"B≥": b if b is not None else "—", "X≥": x if x is not None else "—",
+                         "HOT/ngày": round(st["per_day"], 1), "n": st["n"],
+                         "win%": round(st["win"], 1) if st["n"] else None,
+                         "loss%": round(st["loss"], 1) if st["n"] else None,
+                         "EV%/lệnh": round(st["ev"], 2) if st["n"] else None})
+    tt = pd.DataFrame(rows)
+    ok = tt[(tt["HOT/ngày"] <= 3) & (tt["n"] >= 20) & (tt["EV%/lệnh"] > 0)].sort_values("EV%/lệnh", ascending=False)
+    cur = policy_stats(ps, cfg) if (cfg.small_hot_breakout or cfg.small_hot_combo) else None
+    out = ["## Nhóm coin nhỏ (ngoài top, thanh khoản thấp)", "",
+           f"{ps['symbol'].nunique()} coin, {len(ps):,} coin-giờ. Nền: win {bw:.1f}%, loss {bl:.1f}%, "
+           f"EV {bw * cfg.win_pct / 100 - bl * cfg.loss_pct / 100:+.2f}%. Không có trigger 15m. "
+           "RS xếp hạng so với phân phối của nhóm chính.", "",
+           "Lưới quy tắc HOT riêng (B kèm giá 24h < +30%):", "", _md(tt), "",
+           f"Gợi ý (≤3/ngày, ≥20 mẫu, EV > 0, EV cao nhất): **{ok.iloc[0].to_dict() if len(ok) else 'không có — để digest'}**", ""]
+    if cur:
+        out.append(f"Đang dùng: B≥{cfg.small_hot_breakout} / X≥{cfg.small_hot_combo} → "
+                   f"{cur['per_day']:.1f}/ngày, win {cur['win']:.1f}%, loss {cur['loss']:.1f}%, EV {cur['ev']:+.2f}%")
+        out.append("")
+    out.append("Coin nhỏ: trượt giá và phí thực tế cao hơn, dễ bị làm giá; số liệu này chưa tính các yếu tố đó.")
+    out.append("")
+    return out
+
+
 def _md(df: pd.DataFrame) -> str:
     cols = [str(c) for c in df.columns]
     lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
@@ -221,7 +258,8 @@ def main(argv=None) -> int:
         print(f"downloaded {len(data['raw'])} symbols in {time.time() - t0:.0f}s, {client.requests} requests, "
               f"errors {len(data['errors'])}")
 
-    p = build_panel(data, cfg)
+    p_all = build_panel(data, cfg)
+    p = p_all[p_all["tier"] == "main"]
     d = p.dropna(subset=["win"])
     base_win = d["win"].mean() * 100
     span = f"{p['open_time'].min():%Y-%m-%d} → {p['open_time'].max():%Y-%m-%d}"
@@ -230,7 +268,8 @@ def main(argv=None) -> int:
     out = [
         "# Altscan — hiệu chỉnh ngưỡng",
         "",
-        f"Dữ liệu: {p['symbol'].nunique()} coin, {len(p):,} coin-giờ, {span} (UTC). "
+        f"Dữ liệu (nhóm chính, top {cfg.top_n} ≥ ${cfg.min_quote_vol / 1e6:g}M/24h): {p['symbol'].nunique()} coin, "
+        f"{len(p):,} coin-giờ, {span} (UTC). "
         f"Nguồn Binance Futures 1h + OI 1h + funding. Tạo bởi `python -m altscan.calibrate`.",
         "",
         f"**Thắng** = giá chạm +{cfg.win_pct:.0f}% trước khi chạm −{cfg.loss_pct:.0f}% trong {cfg.horizon_h}h, "
@@ -254,10 +293,13 @@ def main(argv=None) -> int:
                 f"Gợi ý ngưỡng: **{sug if sug is not None else 'không đạt tiêu chí'}** "
                 f"(≤{per_day[col]} tín hiệu/ngày, win ≥ 1.5× nền, ≥15 mẫu).", ""]
     out += policy_section(p, cfg)
+    ps = p_all[p_all["tier"] == "small"]
+    if len(ps):
+        out += small_tier_section(ps, cfg)
     Path(a.out).write_text("\n".join(out) + "\n", encoding="utf-8")
     print("\n".join(out))
     print("\nSUGGESTED", suggestions)
-    p.to_pickle(DATA_DIR / "calib_panel.pkl")
+    p_all.to_pickle(DATA_DIR / "calib_panel.pkl")
     return 0
 
 
