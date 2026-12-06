@@ -46,9 +46,17 @@ chmod 600 "$APP/.env"
 chown -R altscan:altscan "$APP"
 
 install -m 644 "$APP/deploy/altscan/altscan.service" /etc/systemd/system/altscan.service
+install -m 644 "$APP/deploy/altscan/swing-crypto.service" /etc/systemd/system/swing-crypto.service
+install -m 644 "$APP/deploy/altscan/swing-crypto.timer" /etc/systemd/system/swing-crypto.timer
+mkdir -p "$APP/data/swing" && chown altscan:altscan "$APP/data/swing"
 systemctl daemon-reload
 systemctl enable --now altscan >/dev/null
 systemctl restart altscan
+# swing 1D/1W BTC/ETH: daily timer (07:10 VN); enable only once /etc/default/swing-crypto exists
+if [ -f /etc/default/swing-crypto ]; then
+  systemctl enable --now swing-crypto.timer >/dev/null
+  echo "== swing-crypto: $(cat /etc/default/swing-crypto) · next: $(systemctl show swing-crypto.timer -p NextElapseUSecRealtime --value)"
+fi
 echo "== mode: $(cat /etc/default/altscan)"
 echo "== status"; systemctl --no-pager --lines=5 status altscan || true
 echo

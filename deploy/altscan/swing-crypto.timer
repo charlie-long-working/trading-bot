@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily swing 1D/1W BTC/ETH signals at 07:10 Vietnam time
+
+[Timer]
+OnCalendar=*-*-* 07:10:00 Asia/Ho_Chi_Minh
+Persistent=true
+Unit=swing-crypto.service
+
+[Install]
+WantedBy=timers.target
