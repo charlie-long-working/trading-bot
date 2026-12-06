@@ -1,0 +1,23 @@
+# systemd unit for the altcoin scanner (installed by deploy/altscan/setup_vps.sh).
+# Mode is set in /etc/default/altscan: ALTSCAN_ARGS="--dry-run" (log only) or "" (send Telegram).
+# Logs: journalctl -u altscan -f
+
+[Unit]
+Description=Altscan - 300 altcoin scanner -> Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=altscan
+WorkingDirectory=/opt/altscan
+Environment=PYTHONPATH=/opt/altscan
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/default/altscan
+ExecStart=/opt/altscan/.venv/bin/python -m altscan.run $ALTSCAN_ARGS
+Restart=always
+RestartSec=60
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

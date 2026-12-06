@@ -7,6 +7,7 @@ All from repo root with `PYTHONPATH=.` (`.venv/bin/python`).
 | Command | Role |
 |---------|------|
 | `python -m botdown.run_oi_telegram [--symbols BTCUSDT,ETHUSDT] [--interval 1h\|4h\|auto] [--dry-run] [--force] [--no-liq] [--no-dedupe]` | Live I+K → Telegram (GHA dùng `--interval auto --no-liq`) |
+| `python -m altscan.run [--once] [--dry-run] [--top 30] [--digest] [--daily] [--stats] [--db PATH]` | Quét 300 altcoin Binance Futures 15'/lần → HOT/digest/báo cáo ngày (VPS: `deploy/altscan/push.sh`, xem `docs/DEPLOY_ALTSCAN.md`) |
 | `python run_strategy_dashboard.py` | Streamlit OI playbook dashboard (:8501) |
 | `python run_okx_bot.py [--symbols] [--market spot\|swap\|um] [--interval 1h] [--size-usdt 100] [--paper\|--dry-run] [--interval-minutes N]` | OKX Regime Fusion (systemd mẫu: `deploy/okx-bot.service.example`) |
 | `python run_okx_signal_only.py [--symbols] [--market] [--interval]` | Fusion signal, không đặt lệnh |
@@ -26,12 +27,13 @@ All from repo root with `PYTHONPATH=.` (`.venv/bin/python`).
 | `python -m botdown.compare_macd_fusion_windows` | MACD vs Fusion |
 | `python -m botdown.search_stable_macd_rsi_btc [--start] [--end] [--fee]` | Grid MACD+RSI |
 | `python -m botdown.run_backtest` | Backtest downtrend MTF |
+| `python -m altscan.calibrate [--refresh] [--out docs/ALTSCAN_CALIBRATION.md]` | Replay điểm altscan 30 ngày, hiệu quả theo ngưỡng (cache `data/altscan/calib_raw.pkl`) |
 | `python crawl_binance_klines.py [--market-type spot,um] [--symbols] [--intervals] [--start] [--merge-csv]` | Binance Vision ZIP → `data/` |
 | `python run_backtest.py [...]` | Fusion backtest cũ trên CSV đã crawl |
 
 ## Secrets (`.env`, xem `.env.example`)
 
-- Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+- Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (altscan: `ALTSCAN_TELEGRAM_CHAT_ID` tuỳ chọn để gửi chat khác; `ALTSCAN_DATA_DIR`).
 - OKX (Fusion bot): `OKX_API_KEY`, `OKX_SECRET_KEY`, `OKX_PASSPHRASE`, `OKX_DEMO`.
 - OKX (ccxt: MACD bot, webhook): `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` (hoặc `OKX_PASSWORD`), `OKX_SANDBOX`.
 - Binance (ccxt): `BINANCE_API_KEY`, `BINANCE_API_SECRET`.

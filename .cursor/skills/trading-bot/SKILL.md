@@ -3,7 +3,8 @@ name: trading-bot
 description: >-
   Navigate and change the Trading-bot crypto repo (botdown engines, OI+USDT.D
   Telegram alerts on GitHub Actions, OKX Regime Fusion bot, MACD+RSI backtest/live
-  bot, TradingView webhook, Binance Vision crawler, Streamlit OI dashboard). Use
+  bot, TradingView webhook, Binance Vision crawler, Streamlit OI dashboard, altscan
+  300-altcoin scanner on a VPS). Use
   when editing Trading-bot, botdown, data_loaders, OI alerts, OKX bot, Binance/Gate
   fallbacks, or when the user mentions crypto live alerts / GHA oi-telegram — for
   OI scenario math use crypto-oi-usdtd; not for VN stocks (vn-stock) or gold (precious-metals).
@@ -25,6 +26,8 @@ OI playbook math → skill `crypto-oi-usdtd`. VN → `vn-stock`. Vàng/bạc →
 6. Test Telegram luôn `--dry-run`. Lệnh đặt lệnh thật (OKX/ccxt) mặc định dry-run — không tắt nếu user chưa yêu cầu.
 
 ## Trạng thái (15/11/2026)
+
+- **Altscan (06/12/2026)**: `altscan/` quét top 300 coin perp Binance Futures 15'/lần, điểm A gom hàng / B breakout / C mạnh vs BTC / X tổng → HOT (B≥85 & 24h<30% hoặc X≥70, cooldown 6h), digest 4h, báo cáo 08:00 VN, tracker +20%/−10%/72h trong SQLite. Ngưỡng ở `altscan/config.py`, hiệu chỉnh `python -m altscan.calibrate` → `docs/ALTSCAN_CALIBRATION.md`. Chạy trên VPS Singapore (systemd, `deploy/altscan/push.sh`, `docs/DEPLOY_ALTSCAN.md`); mặc định `--dry-run` tới khi user bảo gửi thật. Client Binance bulk: `data_loaders/binance_futures.py` (không chạy trên GHA — 451).
 
 - **Swing 1D/1W chạy local**: launchd `com.cursor.swing-crypto` 07:10 VN hằng ngày → `botdown/run_swing_signals.py` (OI G/K/I trên nến ngày đã đóng, TP8/SL3/10 nến, chỉ báo khi kịch bản vừa bật + MACD+RSI pct EMA) + bản tin xu hướng tuần BTC/ETH. Module chung cho cả stock/precious-metals: `botdown/swing_common.py` (đổi API thì sửa 3 repo). Log `~/Library/Logs/swing/crypto.log`, dedupe `data/swing/swing_sent.json`. H1/H4 vẫn ở GitHub Actions.
 

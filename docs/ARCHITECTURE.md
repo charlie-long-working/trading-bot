@@ -18,6 +18,10 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 │ C. MACD+RSI (backtest + optional live ccxt)                 │
 │    botdown/engine_macd_rsi_bt.py  (SoT for % TP/SL)         │
 │    botdown/bot_macd_rsi.py + exchange_factory               │
+├─────────────────────────────────────────────────────────────┤
+│ D. Altscan: 300 altcoin scanner (VPS, systemd)              │
+│    data_loaders/binance_futures → altscan/{features,score}  │
+│    → altscan/run (HOT + digest + tracker) → notify.telegram │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -38,6 +42,14 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 
 `com.cursor.swing-crypto` 07:10 VN → `botdown/run_swing_signals.py` → `build_oi_panel_recent(1d)` + `enrich_features` → G/K/I (edge-trigger) + MACD+RSI → `botdown/swing_common.py` (format, xu hướng tuần, dedupe `data/swing/swing_sent.json`) → `notify.telegram`. `swing_common` cũng được `stock` và `precious-metals` import.
 
+## Data flow — Altscan (VPS systemd, phút 1/16/31/46 UTC)
+
+1. `data_loaders/binance_futures.py`: exchangeInfo (cache 12h), ticker/24hr, premiumIndex (bulk) + per coin klines 1h ×499 và openInterestHist 1h ×72 (ThreadPool 8, throttle theo `X-MBX-USED-WEIGHT-1M`)
+2. `altscan/universe.py` top 300 COIN perp USDT ≥ $2M/24h, ≥14 ngày, bỏ BTC/ETH/stable/vàng
+3. `altscan/features.py` (vector hoá, không look-ahead) → `altscan/score.py` A/B/C/X + `hot_kind` (SoT quy tắc HOT, dùng chung với `calibrate`)
+4. `altscan/run.py`: HOT (cooldown 6h) → `tracker` (+20%/−10%/72h) → digest 4h → báo cáo 08:00 VN; SQLite `data/altscan/altscan.db`
+5. Ngưỡng: `altscan/config.py`, hiệu chỉnh bằng `python -m altscan.calibrate` → `docs/ALTSCAN_CALIBRATION.md`. Deploy: `docs/DEPLOY_ALTSCAN.md`
+
 ## Data flow — OI Telegram (cron :45 UTC, GitHub giãn ~5 lần/ngày)
 
 1. GHA cron `45 * * * *` UTC → `python -m botdown.run_oi_telegram --interval auto --no-liq`
@@ -54,6 +66,7 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 | OI scenarios A–K | `botdown/oi_liq_strategy.py` |
 | Live I/K message | `botdown/oi_live_signal.py` |
 | GHA-safe OI panel | `data_loaders/oi_history.py` |
+| Altscan scores + HOT rule | `altscan/score.py` (ngưỡng `altscan/config.py`) |
 | USDT.D | `data_loaders/usdt_d.py` |
 | Agent playbook | `.cursor/skills/trading-bot/SKILL.md` |
 

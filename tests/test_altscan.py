@@ -1,0 +1,229 @@
+"""Offline tests for altscan (synthetic klines, no network)."""
+
+import tempfile
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from altscan.alerts import format_daily, format_digest, format_hot
+from altscan.calibrate import outcomes
+from altscan.config import CFG
+from altscan.features import add_btc_context, hourly_features, snapshot_rs_rank
+from altscan.score import hot_kind, score_frame
+from altscan.store import Store
+from altscan.tracker import evaluate
+from altscan.universe import build_universe
+
+T0 = pd.Timestamp("2026-11-01", tz="UTC")
+
+
+def klines(close, vol=None, spread=0.004) -> pd.DataFrame:
+    close = np.asarray(close, float)
+    n = len(close)
+    vol = np.full(n, 1e6) if vol is None else np.asarray(vol, float)
+    open_ = np.r_[close[0], close[:-1]]
+    t = pd.date_range(T0, periods=n, freq="h")
+    return pd.DataFrame({
+        "open_time": t, "open": open_, "high": np.maximum(open_, close) * (1 + spread),
+        "low": np.minimum(open_, close) * (1 - spread), "close": close, "volume": vol / close,
+        "quote_volume": vol, "close_time": t + pd.Timedelta(hours=1),
+    })
+
+
+def oi_frame(values) -> pd.DataFrame:
+    values = np.asarray(values, float)
+    t = pd.date_range(T0 + pd.Timedelta(hours=1), periods=len(values), freq="h")
+    return pd.DataFrame({"ts": t, "oi": values, "oi_value": values})
+
+
+def flat_noise(n, seed=0, level=1.0, sd=0.003):
+    """Random walk with small steps (no trend)."""
+    rng = np.random.default_rng(seed)
+    return level * np.exp(np.cumsum(rng.normal(0, sd, n)))
+
+
+def end_of(kl):
+    return kl["close_time"].iloc[-1]
+
+
+class FeatureTests(unittest.TestCase):
+    def test_breakout_features_on_spike(self):
+        n = 400
+        close = flat_noise(n, seed=1)
+        close[-1] = close[-2] * 1.12           # last bar jumps above the 72h high
+        vol = np.full(n, 1e6)
+        vol[-1] = 6e6
+        kl = klines(close, vol)
+        oi = oi_frame(np.r_[np.full(n - 4, 1000.0), [1020, 1040, 1060, 1100]])
+        f = hourly_features(kl, oi, 0.0001, now=end_of(kl))
+        last = f.iloc[-1]
+        self.assertTrue(last["closed"])
+        self.assertTrue(last["brk72"])
+        self.assertGreater(last["vol_x"], 5)
+        self.assertGreater(last["oi_chg_4h"], 5)
+        self.assertAlmostEqual(last["chg_1h"], 12.0, places=1)
+
+    def test_no_lookahead_in_4h_and_oi(self):
+        kl = klines(flat_noise(300, seed=2))
+        now = kl["open_time"].iloc[-1] + pd.Timedelta(minutes=20)   # last bar still forming
+        oi = oi_frame(np.linspace(1000, 1300, 300))
+        f = hourly_features(kl, oi, None, now=now)
+        self.assertFalse(f["closed"].iloc[-1])
+        self.assertEqual(f["avail"].iloc[-1], now)
+        # the OI point stamped at the forming bar's close (in the future) must not be used
+        expected = (oi["oi"].iloc[-2] / oi["oi"].iloc[-3] - 1) * 100
+        self.assertAlmostEqual(f["oi_chg_1h"].iloc[-1], expected, places=6)
+        # 4h indicators come from a 4h bar that had closed by `now`
+        self.assertTrue(np.isfinite(f["rsi_4h"].iloc[-1]))
+
+    def test_rs_rank_orders_symbols(self):
+        rows = pd.DataFrame({"rs_24h": [5, 1, -3], "rs_72h": [10, 0, -5], "rs_168h": [20, 2, -1]},
+                            index=["A", "B", "C"])
+        r = snapshot_rs_rank(rows)
+        self.assertGreater(r["A"], r["B"])
+        self.assertGreater(r["B"], r["C"])
+
+
+class ScoreTests(unittest.TestCase):
+    def _row(self, **kw):
+        base = dict(close=1.0, chg_1h=0, chg_4h=0, chg_24h=0, chg_72h=0, chg_168h=0, vol_x=1, vol24_ratio=1,
+                    brk72=False, brk168=False, dist_hi72=-10, close_pos=0.5, range7d=40, ema20_4h=1, ema50_4h=1,
+                    rsi_4h=50, atr_4h=0.05, bbw_pct=0.5, oi_chg_1h=0, oi_chg_4h=0, oi_chg_24h=0, funding=0.0001,
+                    rs_24h=0, rs_72h=0, rs_168h=0, rs_rank=0.5)
+        base.update(kw)
+        return pd.DataFrame([base], index=["XUSDT"])
+
+    def test_breakout_scores_high_and_fires(self):
+        r = score_frame(self._row(brk72=True, brk168=True, vol_x=5, oi_chg_4h=9, close_pos=0.95, chg_24h=12))
+        self.assertGreaterEqual(r["B"].iloc[0], 95)
+        self.assertEqual(hot_kind(r, CFG).iloc[0], "B")
+
+    def test_breakout_after_big_run_is_not_hot_b(self):
+        r = score_frame(self._row(brk72=True, brk168=True, vol_x=5, oi_chg_4h=9, close_pos=0.95, chg_24h=45))
+        self.assertIn("đã chạy", r["tags"].iloc[0])
+        self.assertNotEqual(hot_kind(r, CFG).iloc[0], "B")
+
+    def test_accumulation_needs_flat_price(self):
+        acc = dict(bbw_pct=0.05, oi_chg_24h=30, vol24_ratio=2.5, funding=-0.0004, range7d=8)
+        flat = score_frame(self._row(chg_24h=1, **acc))["A"].iloc[0]
+        moved = score_frame(self._row(chg_24h=20, **acc))["A"].iloc[0]
+        self.assertGreaterEqual(flat, 95)
+        self.assertLess(moved, flat * 0.4)
+
+    def test_quiet_coin_scores_low(self):
+        r = score_frame(self._row())
+        self.assertLess(r["X"].iloc[0], 30)
+        self.assertEqual(hot_kind(r, CFG).iloc[0], "")
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_tracker_matches_calibrate(self):
+        close = np.r_[100, np.linspace(101, 125, 80)]
+        kl = klines(close, spread=0.0)
+        o = outcomes(kl["high"].to_numpy(), kl["low"].to_numpy(), kl["close"].to_numpy(), 72, 20, 10)
+        self.assertEqual(o["win"].iloc[0], 1.0)
+        bars = kl.set_index("open_time").iloc[1:]
+        ev = evaluate(100.0, bars, 72, 20, 10)
+        self.assertEqual(ev["outcome"], "win")
+        self.assertEqual(ev["done"], 1)
+
+    def test_same_bar_touch_is_loss(self):
+        bars = pd.DataFrame({"high": [125.0], "low": [85.0], "close": [100.0]},
+                            index=pd.date_range(T0, periods=1, freq="h"))
+        self.assertEqual(evaluate(100.0, bars, 72, 20, 10)["outcome"], "loss")
+
+    def test_open_until_horizon(self):
+        bars = pd.DataFrame({"high": [101.0] * 10, "low": [99.0] * 10, "close": [100.0] * 10},
+                            index=pd.date_range(T0, periods=10, freq="h"))
+        ev = evaluate(100.0, bars, 72, 20, 10)
+        self.assertEqual((ev["outcome"], ev["done"]), ("open", 0))
+
+
+class UniverseTests(unittest.TestCase):
+    def test_filters(self):
+        old = 1_600_000_000_000
+        now = 1_800_000_000_000
+
+        def s(sym, base, **kw):
+            d = dict(symbol=sym, baseAsset=base, quoteAsset="USDT", contractType="PERPETUAL", status="TRADING",
+                     underlyingType="COIN", onboardDate=old, underlyingSubType=["Crypto", "AI"])
+            d.update(kw)
+            return d
+        info = {"symbols": [
+            s("SOLUSDT", "SOL"), s("BTCUSDT", "BTC"), s("USDCUSDT", "USDC"), s("TSLAUSDT", "TSLA", underlyingType="EQUITY"),
+            s("NEWUSDT", "NEW", onboardDate=now - 3 * 86_400_000), s("DEADUSDT", "DEAD", status="SETTLING"),
+            s("1000PEPEUSDT", "1000PEPE"), s("THINUSDT", "THIN"),
+        ]}
+        tickers = [{"symbol": x["symbol"], "quoteVolume": "5000000"} for x in info["symbols"]]
+        tickers[-1]["quoteVolume"] = "1000"
+        u = build_universe(info, tickers, CFG, now_ms=now)
+        self.assertEqual(sorted(c.symbol for c in u), ["1000PEPEUSDT", "SOLUSDT"])
+        self.assertEqual(u[0].sectors, ["AI"])
+
+
+class _Strict(HTMLParser):
+    ALLOWED = {"b", "i", "code", "a"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        assert tag in self.ALLOWED, tag
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        assert self.stack and self.stack.pop() == tag, tag
+
+
+def assert_html(msg):
+    p = _Strict()
+    p.feed(msg)
+    p.close()
+    assert not p.stack, p.stack
+
+
+class MessageAndStoreTests(unittest.TestCase):
+    def _table(self):
+        n = 400
+        btc = hourly_features(klines(flat_noise(n, seed=9, level=90000)), now=end_of(klines(flat_noise(n))))
+        rows = {}
+        for i, sym in enumerate(["AUSDT", "B<&>USDT", "CUSDT"]):
+            kl = klines(flat_noise(n, seed=i))
+            f = add_btc_context(hourly_features(kl, oi_frame(np.linspace(1000, 1200, n)), 0.0002, now=end_of(kl)), btc)
+            rows[sym] = f.iloc[-1]
+        t = pd.DataFrame(rows).T
+        t["rs_rank"] = snapshot_rs_rank(t)
+        t = score_frame(t.astype({c: float for c in t.columns if c not in ("closed", "avail", "brk72", "brk168")}))
+        t["sectors"] = ["AI", "Meme<x>", ""]
+        t.loc["B<&>USDT", "tags"] = "funding <nóng>"
+        return t, btc.iloc[-1]
+
+    def test_messages_are_valid_html(self):
+        t, btc = self._table()
+        assert_html(format_hot("B<&>USDT", t.loc["B<&>USDT"], "B", "BTC <dump>"))
+        for b in format_digest(t, btc, CFG, hot_last=2):
+            assert_html(b)
+
+    def test_store_roundtrip_cooldown_and_daily(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "a.db")
+            now = pd.Timestamp("2026-12-01 10:16", tz="UTC")
+            sid = st.add_signal(ts=now, symbol="AUSDT", kind="B", a=1, b=90, c=50, x=72, price=1.0, stop=0.9,
+                                chg_24h=5, vol_x=4, oi_chg_4h=3, oi_chg_24h=10, funding=0.0001, tags="", sectors="AI", sent=0)
+            self.assertEqual(st.last_alert("AUSDT"), now)
+            st.update_outcome(sid, outcome="win", max_up=22.0, max_dn=-3.0, done=1, bars=30)
+            st.set("last_digest", "x")
+            self.assertEqual(st.get("last_digest"), "x")
+            df = st.signals_df()
+            self.assertEqual(df["outcome"].iloc[0], "win")
+            for b in format_daily(df, CFG, since=now - pd.Timedelta(hours=24)):
+                assert_html(b)
+            st.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
