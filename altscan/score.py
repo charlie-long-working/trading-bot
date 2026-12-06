@@ -62,7 +62,7 @@ def score_rs(df: pd.DataFrame) -> np.ndarray:
     return np.round(s, 1)
 
 
-def score_frame(df: pd.DataFrame) -> pd.DataFrame:
+def score_frame(df: pd.DataFrame, tags: bool = True) -> pd.DataFrame:
     """Return df with A, B, C, X and a `tags` column (comma-separated, Vietnamese)."""
     out = df.copy()
     a, b, c = score_accum(df), score_breakout(df), score_rs(df)
@@ -76,6 +76,11 @@ def score_frame(df: pd.DataFrame) -> pd.DataFrame:
     overbought = rsi > 80
     x = x - 10 * hot_fund - 15 * ran - 10 * overbought
 
+    out["A"], out["B"], out["C"] = a, b, c
+    out["X"] = np.round(np.clip(x, 0, 100), 1)
+    if not tags:                     # research on millions of rows: skip the per-row label strings
+        out["tags"] = ""
+        return out
     tags = []
     for i in range(len(df)):
         t = []

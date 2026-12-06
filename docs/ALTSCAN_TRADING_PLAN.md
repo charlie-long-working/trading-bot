@@ -6,7 +6,26 @@ Ngày lập: 06/12/2026. Dựa trên: [ALTSCAN_BACKTEST.md](ALTSCAN_BACKTEST.md)
 > Đây là bộ quy tắc hệ thống rút ra từ backtest, không phải lời khuyên đầu tư. Số vốn, đòn bẩy và mức rủi ro chấp nhận
 > do người dùng quyết định. Kết quả quá khứ không bảo đảm tương lai.
 
-## 1. Kết luận chính
+## 0. Cập nhật sau nghiên cứu nhiều chu kỳ (2021 → 12/2026, [ALTSCAN_CYCLES.md](ALTSCAN_CYCLES.md))
+
+673 hợp đồng (kể cả coin đã chết), nến 1h, giá/volume/funding, 107 tổ hợp chiến lược × thoát × giai đoạn:
+
+- **Không có chiến lược "mua coin sắp bay" nào dương ổn định qua các năm** sau phí: HOT long −0.58%/lệnh (1/6 năm dương),
+  breakout đỉnh 7 ngày −0.5%, nén rồi phá −0.6%, pullback −0.3…−0.8%, xoay vòng momentum 30 ngày −0.33% (danh mục ×0.31).
+- **R (đảo chiều) không bền qua chu kỳ:** 6 năm chỉ +0.08%/lệnh (3/6 năm dương) — lợi thế 6 tháng gần đây là đặc thù giai đoạn.
+- **Ứng viên duy nhất đáng thử: phá đỉnh 90 ngày + volume ×2 trong giai đoạn Gấu** (BTC dưới EMA200 ngày, alt 30 ngày < 0):
+  +1.75%/lệnh với TP20/SL10/72h (CI90 +0.88…+2.60, 545 lệnh, 5/6 năm dương) — **nhưng 72% số lệnh rơi vào 2026**, năm 2022
+  ≈ 0 và 2025 −1.3% → bằng chứng trung bình, cần shadow trước.
+- **Cú pump ≥ 50%/7 ngày** thường đến ở coin vốn đã biến động mạnh (biên độ 7 ngày > 60%: gấp 2.8 lần bình thường),
+  RS top 5% (×3.5), funding cao (×2.9) hoặc giá đã +30%/24h (×5.9) — tức là pump nối tiếp pump; nhưng chính các coin đó
+  cũng sập mạnh nên lift cao không biến thành lợi nhuận.
+- **Hiện tại (06/12/2026) = Gấu, kiểu "đầu hàng"**: alt 7 ngày −15%, chỉ ~14% coin trên EMA50 4h, alt 30 ngày −36%.
+  42 đợt giống vậy từ 2021: trung vị alt **−5.3% sau 30 ngày**, BTC −2.6% sau 90 ngày, nhưng phân tán rất rộng
+  (−48% … +39%) — không có lợi thế hướng đi rõ; các nhịp hồi mạnh có xảy ra (06/2022, 12/2022, 06/2025).
+
+Hệ quả: các mục dưới về R giữ nguyên nhưng **hạ kỳ vọng**; ưu tiên shadow cho "phá đỉnh 90 ngày khi Gấu" (chưa có trong bot).
+
+## 1. Kết luận chính (nghiên cứu 6 tháng)
 
 | Câu hỏi | Trả lời từ dữ liệu |
 | --- | --- |
