@@ -13,7 +13,11 @@ from altscan.store import stats
 from botdown.swing_common import h, now_vn
 
 FOOTER = "<i>Chỉ là bộ lọc để tự xem chart — không phải lời khuyên đầu tư.</i>"
-KIND_ICON = {"B": "🔥", "X": "🚀", "A": "🟡", "C": "💪"}
+KIND_ICON = {"B": "🔥", "F": "⏱", "X": "🚀", "A": "🟡", "C": "💪"}
+
+
+def _nan(x) -> bool:
+    return x is None or (isinstance(x, float) and math.isnan(x))
 
 
 def px(x: float) -> str:
@@ -58,6 +62,10 @@ def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = N
         f"OI 4h {pct(r['oi_chg_4h'])} · 24h {pct(r['oi_chg_24h'])} · Funding {pct(r['funding'] * 100, 3)}",
         f"RSI 4h {r['rsi_4h']:.0f} · Vô hiệu dưới <code>{px(stop)}</code> ({pct((stop / r['close'] - 1) * 100)}, 1.5 ATR 4h)",
     ]
+    if kind == "F" or (r.get("F") is not None and not _nan(r.get("F")) and r.get("F", 0) >= 70):
+        brk = "đỉnh 72h" if r.get("brk15_72h") else ("đỉnh 24h" if r.get("brk15_24h") else "gần đỉnh")
+        lines.insert(1, f"⏱ Nến 15m: F {r['F']:.0f} · phá {brk} · vol 15m x{r.get('vol_x15', float('nan')):.1f} · "
+                        f"OI 1h {pct(r.get('oi15_chg_1h'))} · 15m {pct(r.get('chg_15m'))}")
     extra = []
     if r.get("sectors"):
         extra.append(f"Nhóm: {h(r['sectors'])}")
@@ -104,16 +112,26 @@ def format_digest(table: pd.DataFrame, btc: pd.Series, cfg, hot_last: int = 0,
     blocks = ["\n".join(head)]
     blocks.append("<b>Top điểm tổng (X)</b>\n" + "\n".join(
         _line(i + 1, s, r, "X") for i, (s, r) in enumerate(t.sort_values("X", ascending=False).head(cfg.digest_top).iterrows())))
-    for k in ("B", "A", "C"):
+    for k in ("B", "F", "A", "C"):
+        if k not in t:
+            continue
         rows = t.sort_values(k, ascending=False).head(cfg.digest_per_kind)
-        blocks.append(f"<b>{KIND_ICON[k]} {h(KIND_LABEL[k])} ({k})</b>\n" + "\n".join(
+        if k == "F":
+            rows = rows[rows["F"] >= 70]
+            if rows.empty:
+                continue
+        note = " · theo dõi, chưa gửi riêng" if k == "F" and cfg.fast_mode != "alert" else ""
+        blocks.append(f"<b>{KIND_ICON[k]} {h(KIND_LABEL[k])} ({k})</b>{note}\n" + "\n".join(
             _line(i + 1, s, r, k) for i, (s, r) in enumerate(rows.iterrows())))
     blocks.append(FOOTER)
     return blocks
 
 
-def format_daily(sig: pd.DataFrame, cfg, since: pd.Timestamp) -> List[str]:
-    """sig: all signals in the DB. Yesterday's alerts + cumulative live stats."""
+def format_daily(sig: pd.DataFrame, cfg, since: pd.Timestamp, shadow_kinds=()) -> List[str]:
+    """sig: all signals in the DB. Yesterday's alerts + cumulative live stats (shadow kinds shown apart)."""
+    allsig = sig
+    if len(sig) and shadow_kinds:
+        sig = sig[~sig["kind"].isin(shadow_kinds)]
     day = sig[sig["ts"] >= since] if len(sig) else sig
     lines = [f"📈 <b>ALTSCAN báo cáo ngày</b> · {now_vn():%d/%m} VN",
              f"Tín hiệu 24h qua: {len(day)}"]
@@ -127,6 +145,12 @@ def format_daily(sig: pd.DataFrame, cfg, since: pd.Timestamp) -> List[str]:
                 s2 = stats(g)
                 if s2["n"]:
                     lines.append(f"  {h(KIND_LABEL.get(k, k))}: {s2['n']} · win {s2['win']:.0f}% · loss {s2['loss']:.0f}%")
+    for k in shadow_kinds:
+        g = allsig[allsig["kind"] == k] if len(allsig) else allsig
+        if len(g):
+            s2 = stats(g)
+            res = f"đã chốt {s2['n']} · win {s2['win']:.0f}% · loss {s2['loss']:.0f}%" if s2["n"] else "chưa chốt"
+            lines.append(f"🧪 {h(KIND_LABEL.get(k, k))} (shadow, không gửi): {len(g)} tín hiệu · {res}")
         open_ = sig[(sig["outcome"] == "open") & sig["max_up"].notna()]
         if len(open_):
             best = open_.sort_values("max_up", ascending=False).head(5)

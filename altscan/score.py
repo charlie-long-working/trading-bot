@@ -94,18 +94,51 @@ def score_frame(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def score_fast(df: pd.DataFrame) -> np.ndarray:
+    """F (15m breakout): 15m close above the 72h/24h high, 15m volume spike, OI 1h up, strong close."""
+    brk72 = _col(df, "brk15_72h") > 0
+    brk24 = _col(df, "brk15_24h") > 0
+    near = 10 * ramp(_col(df, "dist15_hi72"), -3, 0)
+    level = np.where(brk72, 40, np.where(brk24, 25, near))
+    s = (level
+         + 30 * ramp(_col(df, "vol_x15"), 2.0, 6.0)
+         + 20 * ramp(_col(df, "oi15_chg_1h"), 0, 5)
+         + 10 * ramp(_col(df, "close_pos15"), 0.5, 0.9))
+    return np.round(s, 1)
+
+
+def fast_mask(df: pd.DataFrame, cfg) -> pd.Series:
+    """15m HOT rule: F high, 1h context (closed bar X or C) supportive, not already run."""
+    if cfg.hot_fast is None or "F" not in df:
+        return pd.Series(False, index=df.index)
+    chg24 = df["chg_24h"].fillna(0) if "chg_24h" in df else pd.Series(0.0, index=df.index)
+    ctx = pd.Series(False, index=df.index)
+    if cfg.fast_ctx_x is None and cfg.fast_ctx_c is None:
+        ctx[:] = True
+    if cfg.fast_ctx_x is not None and "ctx_X" in df:
+        ctx |= df["ctx_X"].fillna(0) >= cfg.fast_ctx_x
+    if cfg.fast_ctx_c is not None and "ctx_C" in df:
+        ctx |= df["ctx_C"].fillna(0) >= cfg.fast_ctx_c
+    return (df["F"].fillna(0) >= cfg.hot_fast) & (chg24 < cfg.hot_breakout_max_chg24) & ctx
+
+
 def hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
     """
-    Which instant-alert rule fires per row ("" = none). Priority B → X → A → C.
-    Single source of truth for live alerts and calibrate.py.
+    Which instant-alert rule fires per row ("" = none). Priority B → F → X → A → C.
+    Single source of truth for live alerts and calibrate.py / calibrate_fast.py.
     """
     out = pd.Series("", index=df.index, dtype=object)
-    chg24 = df["chg_24h"].fillna(0)
+    chg24 = df["chg_24h"].fillna(0) if "chg_24h" in df else pd.Series(0.0, index=df.index)
+
+    def ge(col, th):
+        return df[col] >= th if col in df else pd.Series(False, index=df.index)
+
     rules = [
-        ("C", cfg.hot_rs, df["C"] >= (cfg.hot_rs or 0)),
-        ("A", cfg.hot_accum, df["A"] >= (cfg.hot_accum or 0)),
-        ("X", cfg.hot_combo, df["X"] >= (cfg.hot_combo or 0)),
-        ("B", cfg.hot_breakout, (df["B"] >= (cfg.hot_breakout or 0)) & (chg24 < cfg.hot_breakout_max_chg24)),
+        ("C", cfg.hot_rs, ge("C", cfg.hot_rs or 0)),
+        ("A", cfg.hot_accum, ge("A", cfg.hot_accum or 0)),
+        ("X", cfg.hot_combo, ge("X", cfg.hot_combo or 0)),
+        ("F", cfg.hot_fast, fast_mask(df, cfg)),
+        ("B", cfg.hot_breakout, ge("B", cfg.hot_breakout or 0) & (chg24 < cfg.hot_breakout_max_chg24)),
     ]
     for kind, th, mask in rules:  # later rules overwrite → B has top priority
         if th is not None:
@@ -114,6 +147,7 @@ def hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
 
 
 KIND_LABEL = {
+    "F": "Breakout nến 15m",
     "B": "Breakout có volume",
     "X": "Điểm tổng cao",
     "A": "Gom hàng sớm",

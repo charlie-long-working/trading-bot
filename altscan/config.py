@@ -30,6 +30,15 @@ class Config:
     hot_accum: Optional[float] = None         # score A
     hot_rs: Optional[float] = None            # score C
     btc_dump_4h_pct: float = -3.0             # tag only (too few samples to filter on)
+    # 15m trigger (score F), evaluated right after each 15m close; context = last closed 1h bar
+    # calibrate_fast (2026-11-06→12-06): F≥85 & (X1h≥50|C1h≥60) → ~8/day, win 25% but loss 51%,
+    # EV ≈ 0 vs +1.4% for the 1h rule → "shadow": logged + tracked + shown in digest, not alerted.
+    fast_mode: str = "shadow"                 # "shadow" | "alert"
+    hot_fast: Optional[float] = 85.0          # score F
+    fast_ctx_x: Optional[float] = 50.0        # 1h X ≥ this …
+    fast_ctx_c: Optional[float] = 60.0        # … or 1h C ≥ this
+    kline15_limit: int = 499                  # 15m bars (~5.2 days), weight 2
+    oi15_limit: int = 12                      # 15m OI points (3h)
     cooldown_h: float = 6.0
     # digest / report
     digest_every_h: int = 4

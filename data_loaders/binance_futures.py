@@ -124,12 +124,13 @@ class BinanceFutures:
         raw = self.get("/futures/data/openInterestHist", p, weight=1)
         return oi_to_df(raw)
 
-    def oi_hist_range(self, symbol: str, hours: int = 720) -> pd.DataFrame:
-        """Up to 30 days of 1h OI, paging backwards 500 bars at a time."""
+    def oi_hist_range(self, symbol: str, hours: int = 720, period: str = "1h") -> pd.DataFrame:
+        """Up to 30 days of OI history (`hours` worth of `period` points), paging backwards 500 at a time."""
+        per_hour = {"5m": 12, "15m": 4, "30m": 2, "1h": 1}.get(period, 1)
         frames, end = [], None
-        left = hours
+        left = hours * per_hour
         while left > 0:
-            df = self.oi_hist(symbol, "1h", min(left, 500), end_time=end)
+            df = self.oi_hist(symbol, period, min(left, 500), end_time=end)
             if df.empty:
                 break
             frames.append(df)
@@ -140,6 +141,22 @@ class BinanceFutures:
         if not frames:
             return oi_to_df([])
         return pd.concat(frames).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+
+    def klines_range(self, symbol: str, interval: str, bars: int) -> pd.DataFrame:
+        """Last `bars` klines, paging backwards 1000 at a time (weight 5 per page)."""
+        frames, end, left = [], None, bars
+        while left > 0:
+            df = self.klines(symbol, interval, min(left, 1000), end_time=end)
+            if df.empty:
+                break
+            frames.append(df)
+            left -= len(df)
+            end = int(df["open_time"].iloc[0].value // 10**6) - 1
+            if len(df) < 2:
+                break
+        if not frames:
+            return klines_to_df([])
+        return pd.concat(frames).drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
 
     def funding_hist(self, symbol: str, start_time: int, limit: int = 1000) -> pd.DataFrame:
         raw = self.get("/fapi/v1/fundingRate", {"symbol": symbol, "startTime": int(start_time), "limit": limit})

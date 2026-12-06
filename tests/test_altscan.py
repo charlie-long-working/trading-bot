@@ -273,5 +273,86 @@ class WatchdogTests(unittest.TestCase):
                 st.close()
 
 
+
+def klines15(close, vol=None, spread=0.002):
+    kl = klines(close, vol, spread)
+    t = pd.date_range(T0, periods=len(close), freq="15min")
+    kl["open_time"], kl["close_time"] = t, t + pd.Timedelta(minutes=15)
+    return kl
+
+
+class FastTriggerTests(unittest.TestCase):
+    def _frame(self, jump=1.08, vol_mult=8.0, oi_up=True):
+        n = 400
+        close = flat_noise(n, seed=4, sd=0.001)
+        close[-1] = close[-2] * jump
+        vol = np.full(n, 1e5)
+        vol[-1] = 1e5 * vol_mult
+        kl = klines15(close, vol)
+        oi_vals = np.r_[np.full(n - 4, 1000.0), [1010, 1020, 1035, 1060]] if oi_up else np.full(n, 1000.0)
+        oi = pd.DataFrame({"ts": kl["close_time"], "oi": oi_vals, "oi_value": oi_vals})
+        return hourly_end(kl), kl, oi
+
+    def test_fast_breakout_scores_high(self):
+        from altscan.features import fast_features
+        from altscan.score import score_fast
+        now, kl, oi = self._frame()
+        f = fast_features(kl, oi, now=now)
+        f["F"] = score_fast(f)
+        last = f.iloc[-1]
+        self.assertTrue(last["closed"] and last["brk15_72h"])
+        self.assertGreater(last["vol_x15"], 7)
+        self.assertGreater(last["oi15_chg_1h"], 5)
+        self.assertGreaterEqual(last["F"], 95)
+
+    def test_fast_quiet_bar_scores_low(self):
+        from altscan.features import fast_features
+        from altscan.score import score_fast
+        now, kl, oi = self._frame(jump=1.0, vol_mult=1.0, oi_up=False)
+        f = fast_features(kl, oi, now=now)
+        self.assertLess(score_fast(f.tail(1))[0], 30)
+
+    def test_fast_rule_needs_context(self):
+        row = pd.DataFrame([{"F": 95.0, "chg_24h": 10.0, "ctx_X": 20.0, "ctx_C": 30.0,
+                             "A": 0.0, "B": 10.0, "C": 30.0, "X": 20.0}])
+        self.assertEqual(hot_kind(row, CFG).iloc[0], "")
+        row.loc[0, "ctx_C"] = 80.0
+        self.assertEqual(hot_kind(row, CFG).iloc[0], "F")
+        row.loc[0, "chg_24h"] = 45.0           # already ran → skipped
+        self.assertEqual(hot_kind(row, CFG).iloc[0], "")
+
+    def test_next_run_after_15m_close(self):
+        from altscan.run import next_run
+        t = pd.Timestamp("2026-12-06 09:44:59", tz="UTC").timestamp()
+        self.assertEqual(pd.Timestamp(next_run(t), unit="s", tz="UTC"), pd.Timestamp("2026-12-06 09:45:10", tz="UTC"))
+        t = pd.Timestamp("2026-12-06 09:45:30", tz="UTC").timestamp()
+        self.assertEqual(pd.Timestamp(next_run(t), unit="s", tz="UTC"), pd.Timestamp("2026-12-06 10:00:10", tz="UTC"))
+
+
+class ShadowModeTests(unittest.TestCase):
+    def test_shadow_signals_do_not_block_or_count(self):
+        from altscan.run import _real
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "s.db")
+            now = pd.Timestamp("2026-12-06 10:00", tz="UTC")
+            base = dict(a=1, b=1, c=1, x=1, price=1.0, stop=0.9, chg_24h=1, vol_x=1, oi_chg_4h=1,
+                        oi_chg_24h=1, funding=0.0, tags="shadow", sectors="", sent=0)
+            st.add_signal(ts=now, symbol="AUSDT", kind="F", **base)
+            self.assertIsNone(st.last_alert("AUSDT", exclude=("F",)))        # real alerts not blocked
+            self.assertEqual(st.last_alert("AUSDT", kinds=("F",)), now)     # F cooldown still works
+            st.add_signal(ts=now, symbol="BUSDT", kind="X", **base)
+            df = st.signals_df()
+            self.assertEqual(list(_real(df, ("F",))["kind"]), ["X"])
+            msg = format_daily(df, CFG, since=now - pd.Timedelta(hours=24), shadow_kinds=("F",))[0]
+            assert_html(msg)
+            self.assertIn("shadow", msg)
+            self.assertIn("Tín hiệu 24h qua: 1", msg)
+            st.close()
+
+
+def hourly_end(kl):
+    return kl["close_time"].iloc[-1]
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ All from repo root with `PYTHONPATH=.` (`.venv/bin/python`).
 | `python -m botdown.compare_macd_fusion_windows` | MACD vs Fusion |
 | `python -m botdown.search_stable_macd_rsi_btc [--start] [--end] [--fee]` | Grid MACD+RSI |
 | `python -m botdown.run_backtest` | Backtest downtrend MTF |
+| `python -m altscan.calibrate_fast [--refresh]` | Hiệu chỉnh trigger nến 15m (F) với bối cảnh 1h → `docs/ALTSCAN_CALIBRATION_15M.md` |
 | `python -m altscan.calibrate [--refresh] [--out docs/ALTSCAN_CALIBRATION.md]` | Replay điểm altscan 30 ngày, hiệu quả theo ngưỡng (cache `data/altscan/calib_raw.pkl`) |
 | `python crawl_binance_klines.py [--market-type spot,um] [--symbols] [--intervals] [--start] [--merge-csv]` | Binance Vision ZIP → `data/` |
 | `python run_backtest.py [...]` | Fusion backtest cũ trên CSV đã crawl |

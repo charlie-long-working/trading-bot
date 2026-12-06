@@ -122,6 +122,44 @@ def hourly_features(kl: pd.DataFrame, oi: Optional[pd.DataFrame] = None,
     return f
 
 
+def fast_features(kl15: pd.DataFrame, oi15: Optional[pd.DataFrame] = None,
+                  now: Optional[pd.Timestamp] = None) -> pd.DataFrame:
+    """
+    15m trigger features (one row per 15m bar). Live uses the last *closed* row, right after
+    the bar closes. OI comes from 15m openInterestHist snapshots, as-of the bar close.
+    """
+    now = now or pd.Timestamp.now(tz="UTC")
+    d = kl15.sort_values("open_time").drop_duplicates("open_time").set_index("open_time")
+    c, hi, lo, qv = d["close"], d["high"], d["low"], d["quote_volume"]
+    f = pd.DataFrame(index=d.index)
+    f["close15"] = c
+    f["closed"] = d["close_time"] <= now
+    f["avail"] = d["close_time"].where(f["closed"], now)
+    f["chg_15m"] = (c / c.shift(1) - 1) * 100
+    f["chg_1h_15"] = (c / c.shift(4) - 1) * 100
+    f["chg_24h_15"] = (c / c.shift(96) - 1) * 100
+    f["vol_x15"] = qv / qv.shift(1).rolling(96, min_periods=48).mean()
+    hi72 = hi.shift(1).rolling(288, min_periods=192).max()
+    hi24 = hi.shift(1).rolling(96, min_periods=64).max()
+    f["brk15_72h"] = c > hi72
+    f["brk15_24h"] = c > hi24
+    f["dist15_hi72"] = (c / hi72 - 1) * 100
+    rng = hi - lo
+    f["close_pos15"] = ((c - lo) / rng).where(rng > 0, 0.5)
+    t = _ns(f["avail"])
+    if oi15 is not None and len(oi15):
+        o = oi15.sort_values("ts")
+        ts, v = _ns(o["ts"]), o["oi"].to_numpy(float)
+        now_oi = _asof(ts, v, t, pd.Timedelta(minutes=30))
+        for name, mins in (("oi15_chg_15m", 15), ("oi15_chg_1h", 60)):
+            past = _asof(ts, v, t - np.timedelta64(mins, "m"), pd.Timedelta(minutes=30))
+            f[name] = (now_oi / past - 1) * 100
+    else:
+        f["oi15_chg_15m"] = np.nan
+        f["oi15_chg_1h"] = np.nan
+    return f
+
+
 RS_WEIGHTS = {"rs_24h": 0.3, "rs_72h": 0.3, "rs_168h": 0.4}
 
 

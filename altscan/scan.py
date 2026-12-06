@@ -10,8 +10,8 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from altscan.config import CFG, Config
-from altscan.features import add_btc_context, hourly_features, snapshot_rs_rank
-from altscan.score import score_frame
+from altscan.features import add_btc_context, fast_features, hourly_features, snapshot_rs_rank
+from altscan.score import score_fast, score_frame
 from altscan.universe import Coin, build_universe, funding_map
 from data_loaders.binance_futures import BinanceFutures, fetch_many
 
@@ -59,8 +59,12 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
 
     def one(sym: str):
         kl = client.klines(sym, "1h", cfg.kline_limit)
-        oi = client.oi_hist(sym, "1h", cfg.oi_limit) if sym != "BTCUSDT" else None
-        return kl, oi
+        if sym == "BTCUSDT":
+            return kl, None, None, None
+        oi = client.oi_hist(sym, "1h", cfg.oi_limit)
+        kl15 = client.klines(sym, "15m", cfg.kline15_limit) if cfg.hot_fast is not None else None
+        oi15 = client.oi_hist(sym, "15m", cfg.oi15_limit) if cfg.hot_fast is not None else None
+        return kl, oi, kl15, oi15
 
     raw = fetch_many([c.symbol for c in coins] + ["BTCUSDT"], one, cfg.workers,
                      on_error=lambda s, e: errors.__setitem__(s, str(e)[:200]))
@@ -73,7 +77,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
     for c in coins:
         if c.symbol not in raw:
             continue
-        kl, oi = raw[c.symbol]
+        kl, oi, kl15, oi15 = raw[c.symbol]
         if len(kl) < 200:
             errors[c.symbol] = f"only {len(kl)} bars"
             continue
@@ -85,6 +89,16 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
         last["bar_time"] = f.index[-1]
         # breakout on the last *closed* bar counts too (forming bar volume is partial)
         last["_prev"] = prev
+        # 15m trigger on the last *closed* 15m bar (the cycle runs right after a 15m close)
+        if kl15 is not None and len(kl15) > 300:
+            f15 = fast_features(kl15, oi15, now=now)
+            f15 = f15[f15["closed"]]
+            if len(f15):
+                r15 = f15.iloc[-1]
+                for k in ("close15", "chg_15m", "chg_1h_15", "vol_x15", "brk15_72h", "brk15_24h",
+                          "dist15_hi72", "close_pos15", "oi15_chg_15m", "oi15_chg_1h"):
+                    last[k] = r15[k]
+                last["bar15_time"] = f15.index[-1]
         rows.append(last)
 
     if not rows:
@@ -96,6 +110,10 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
     scored = score_frame(table)
     prev_scored = score_frame(prev)
     scored["B_from_closed"] = prev_scored["B"] > scored["B"]
+    # 1h context for the 15m trigger = last closed 1h bar (same as calibrate_fast)
+    scored["ctx_X"] = prev_scored["X"]
+    scored["ctx_C"] = prev_scored["C"]
+    scored["F"] = score_fast(scored) if "vol_x15" in scored else 0.0
     for k in ("B", "X"):
         scored[k] = pd.concat([scored[k], prev_scored[k]], axis=1).max(axis=1)
     by_sym = {c.symbol: c for c in coins}
@@ -104,7 +122,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
 
 
 def print_table(table: pd.DataFrame, top: int = 30, by: str = "X") -> None:
-    cols = ["X", "A", "B", "C", "close", "chg_24h", "chg_168h", "vol_x", "vol24_ratio",
+    cols = ["X", "A", "B", "C", "F", "close", "chg_24h", "chg_168h", "vol_x", "vol24_ratio",
             "oi_chg_4h", "oi_chg_24h", "funding", "rsi_4h", "tags"]
     t = table.sort_values(by, ascending=False).head(top)[cols].copy()
     t["funding"] = t["funding"] * 100

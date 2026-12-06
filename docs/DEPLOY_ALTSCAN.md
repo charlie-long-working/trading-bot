@@ -10,6 +10,11 @@ Dự kiến chạy khoảng 2 tháng trong sóng altcoin, xong thì xoá VPS.
 | **C** Mạnh vs BTC | dẫn dắt | hạng RS vs BTC 24h/3d/7d, EMA20>50 4h, RSI 4h 55–75 |
 | **X** Tổng hợp | | 0.5·max(A,B) + 0.2·min(A,B) + 0.3·C − phạt (funding nóng, đã chạy +30%, RSI>80) |
 
+**⏱ Trigger nến 15m (điểm F):** mỗi vòng chạy 10 giây sau khi nến 15m đóng. F = nến 15m đóng trên đỉnh 72h/24h,
+volume 15m gấp nhiều lần, OI 1h tăng, nến đóng gần đỉnh; chỉ báo khi nến 1h đã đóng gần nhất có X hoặc C đủ cao
+(bối cảnh). Ngưỡng trong `altscan/config.py` (`hot_fast`, `fast_ctx_x`, `fast_ctx_c`), hiệu chỉnh bằng
+`python -m altscan.calibrate_fast` → [ALTSCAN_CALIBRATION_15M.md](ALTSCAN_CALIBRATION_15M.md).
+
 **HOT (gửi ngay):** B ≥ 85 và giá 24h < +30%, **hoặc** X ≥ 70. Mỗi coin cách nhau ít nhất 6h. Ngưỡng hiệu chỉnh trong
 [ALTSCAN_CALIBRATION.md](ALTSCAN_CALIBRATION.md): khoảng 8 tín hiệu/ngày, 31% đạt +20% trước −10% trong 72h (nền 8%).
 **Digest** 4h/lần (top X + top 5 mỗi loại + nhóm ngành nóng). **Báo cáo ngày** 08:00 VN (hiệu quả tín hiệu live).

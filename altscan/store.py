@@ -66,8 +66,16 @@ class Store:
         self.db.commit()
 
     # ------------------------------------------------------------------ signals
-    def last_alert(self, symbol: str) -> Optional[pd.Timestamp]:
-        r = self.db.execute("SELECT MAX(ts) FROM signals WHERE symbol=?", (symbol,)).fetchone()
+    def last_alert(self, symbol: str, kinds: Optional[tuple] = None,
+                   exclude: Optional[tuple] = None) -> Optional[pd.Timestamp]:
+        q, args = "SELECT MAX(ts) FROM signals WHERE symbol=?", [symbol]
+        if kinds:
+            q += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args += list(kinds)
+        if exclude:
+            q += f" AND kind NOT IN ({','.join('?' * len(exclude))})"
+            args += list(exclude)
+        r = self.db.execute(q, args).fetchone()
         return pd.Timestamp(r[0]) if r and r[0] else None
 
     def add_signal(self, **kw) -> int:

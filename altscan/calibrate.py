@@ -53,8 +53,9 @@ def download(client: BinanceFutures, cfg: Config) -> dict:
 
 
 def outcomes(high: np.ndarray, low: np.ndarray, close: np.ndarray, horizon: int,
-             win: float, loss: float) -> pd.DataFrame:
-    """Forward stats for each bar t using bars t+1..t+horizon (NaN where incomplete)."""
+             win: float, loss: float, bars_per_hour: int = 1) -> pd.DataFrame:
+    """Forward stats for each bar t using bars t+1..t+horizon bars (NaN where incomplete).
+    `horizon` is in bars; ret_24h/ret_72h use `bars_per_hour` (4 for 15m bars)."""
     n = len(close)
     res = {k: np.full(n, np.nan) for k in ("max_up", "max_dn", "ret_24h", "ret_72h", "win", "loss")}
     m = n - horizon
@@ -67,10 +68,10 @@ def outcomes(high: np.ndarray, low: np.ndarray, close: np.ndarray, horizon: int,
     dn = lw / c - 1
     res["max_up"][:m] = up.max(axis=1) * 100
     res["max_dn"][:m] = dn.min(axis=1) * 100
-    if n > 24:
-        res["ret_24h"][: n - 24] = (close[24:] / close[: n - 24] - 1) * 100
-    if n > 72:
-        res["ret_72h"][: n - 72] = (close[72:] / close[: n - 72] - 1) * 100
+    for key, hrs in (("ret_24h", 24), ("ret_72h", 72)):
+        k = hrs * bars_per_hour
+        if n > k:
+            res[key][: n - k] = (close[k:] / close[: n - k] - 1) * 100
     hit_up = up >= win / 100
     hit_dn = dn <= -loss / 100
     first_up = np.where(hit_up.any(axis=1), hit_up.argmax(axis=1), horizon + 1)
