@@ -43,6 +43,14 @@ class Config:
     hot_fast: Optional[float] = 85.0          # score F
     fast_ctx_x: Optional[float] = 50.0        # 1h X ≥ this …
     fast_ctx_c: Optional[float] = 60.0        # … or 1h C ≥ this
+    # "R" fade: short a long-HOT coin when the alt market is weak (median 7d return of the main tier < 0).
+    # 6-month research (2026-06 → 11): +0.56%/trade out-of-sample, CI90 +0.28…+0.85%, every month > 0,
+    # but slightly negative 2026-11-07 → 12-06 → shadow until the live tracker confirms it.
+    fade_mode: str = "shadow"                 # "shadow" | "alert" | "off"
+    fade_alt7d_max: float = 0.0               # market filter: median 7d % change of main tier below this
+    fade_tp_pct: float = 10.0
+    fade_sl_pct: float = 5.0
+    fade_hold_h: int = 24
     kline15_limit: int = 499                  # 15m bars (~5.2 days), weight 2
     oi15_limit: int = 12                      # 15m OI points (3h)
     cooldown_h: float = 6.0

@@ -38,9 +38,9 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 | `archive/` | Legacy botv2/dashboard/old webhooks | New production code |
 | `crawler/` + `backtest/` | Offline vision ZIP + old fusion BT | Prefer botdown for new BT |
 
-## Data flow — Swing 1D/1W (local launchd)
+## Data flow — Swing 1D/1W (VPS systemd timer, từ 06/12/2026)
 
-`com.cursor.swing-crypto` 07:10 VN → `botdown/run_swing_signals.py` → `build_oi_panel_recent(1d)` + `enrich_features` → G/K/I (edge-trigger) + MACD+RSI → `botdown/swing_common.py` (format, xu hướng tuần, dedupe `data/swing/swing_sent.json`) → `notify.telegram`. `swing_common` cũng được `stock` và `precious-metals` import.
+`swing-crypto.timer` 07:10 VN trên VPS altscan (`deploy/altscan/swing-crypto.{service,timer}`, mode ở `/etc/default/swing-crypto`; launchd `com.cursor.swing-crypto` trên Mac đã `launchctl disable`, plist mẫu `deploy/swing-crypto.plist`) → `botdown/run_swing_signals.py` → `build_oi_panel_recent(1d)` + `enrich_features` → G/K/I (edge-trigger) + MACD+RSI → `botdown/swing_common.py` (format, xu hướng tuần, dedupe `data/swing/swing_sent.json`) → `notify.telegram`. `swing_common` cũng được `stock` và `precious-metals` import.
 
 ## Data flow — Altscan (VPS systemd, 10 giây sau mỗi nến 15m đóng)
 
@@ -48,7 +48,8 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 2. `altscan/universe.py` top 300 COIN perp USDT ≥ $2M/24h, ≥14 ngày, bỏ BTC/ETH/stable/vàng
 3. `altscan/features.py` (vector hoá, không look-ahead; `fast_features` cho nến 15m → điểm F) → `altscan/score.py` A/B/C/X + `hot_kind` (SoT quy tắc HOT, dùng chung với `calibrate`)
 4. `altscan/run.py`: HOT (cooldown 6h) → `tracker` (+20%/−10%/72h) → digest 4h → báo cáo 08:00 VN; SQLite `data/altscan/altscan.db`
-5. Ngưỡng: `altscan/config.py`, hiệu chỉnh bằng `python -m altscan.calibrate` → `docs/ALTSCAN_CALIBRATION.md`. Deploy: `docs/DEPLOY_ALTSCAN.md`
+5. Nghiên cứu: `altscan/backtest.py` (lệnh thật, phí/trượt/funding, danh mục) · `altscan/history.py` (6 tháng, Binance Vision metrics) · `altscan/research.py` → `docs/ALTSCAN_BACKTEST.md`, `docs/ALTSCAN_RESEARCH.md`. Shadow kinds: F (15m), R (đảo chiều short khi alt yếu).
+6. Ngưỡng: `altscan/config.py`, hiệu chỉnh bằng `python -m altscan.calibrate` → `docs/ALTSCAN_CALIBRATION.md`. Deploy: `docs/DEPLOY_ALTSCAN.md`
 
 ## Data flow — OI Telegram (cron :45 UTC, GitHub giãn ~5 lần/ngày)
 

@@ -21,6 +21,14 @@ def _ns(x) -> np.ndarray:
     return s.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]")
 
 
+def _pct_change(now: np.ndarray, past: np.ndarray) -> np.ndarray:
+    """% change, NaN where the base is missing or ≤ 0 (zero OI right after listing → no inf)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = (now / past - 1) * 100
+    out[~np.isfinite(out) | ~(past > 0)] = np.nan
+    return out
+
+
 def _asof(ts: np.ndarray, vals: np.ndarray, t: np.ndarray, max_age: pd.Timedelta) -> np.ndarray:
     """Value of the series (ts sorted) at times t, NaN if none or older than max_age."""
     if len(ts) == 0:
@@ -107,7 +115,7 @@ def hourly_features(kl: pd.DataFrame, oi: Optional[pd.DataFrame] = None,
         now_oi = _asof(ts, v, t, pd.Timedelta(hours=2))
         for k in (1, 4, 24):
             past = _asof(ts, v, t - np.timedelta64(k, "h"), pd.Timedelta(hours=2))
-            f[f"oi_chg_{k}h"] = (now_oi / past - 1) * 100
+            f[f"oi_chg_{k}h"] = _pct_change(now_oi, past)
     else:
         for k in (1, 4, 24):
             f[f"oi_chg_{k}h"] = np.nan
@@ -153,7 +161,7 @@ def fast_features(kl15: pd.DataFrame, oi15: Optional[pd.DataFrame] = None,
         now_oi = _asof(ts, v, t, pd.Timedelta(minutes=30))
         for name, mins in (("oi15_chg_15m", 15), ("oi15_chg_1h", 60)):
             past = _asof(ts, v, t - np.timedelta64(mins, "m"), pd.Timedelta(minutes=30))
-            f[name] = (now_oi / past - 1) * 100
+            f[name] = _pct_change(now_oi, past)
     else:
         f["oi15_chg_15m"] = np.nan
         f["oi15_chg_1h"] = np.nan

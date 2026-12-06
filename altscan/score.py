@@ -163,6 +163,7 @@ def _hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
 
 KIND_LABEL = {
     "F": "Breakout nến 15m",
+    "R": "Đảo chiều short khi alt yếu",
     "B": "Breakout có volume",
     "X": "Điểm tổng cao",
     "A": "Gom hàng sớm",

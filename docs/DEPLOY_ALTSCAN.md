@@ -20,6 +20,14 @@ volume 15m gấp nhiều lần, OI 1h tăng, nến đóng gần đỉnh; chỉ b
 (bối cảnh). Ngưỡng trong `altscan/config.py` (`hot_fast`, `fast_ctx_x`, `fast_ctx_c`), hiệu chỉnh bằng
 `python -m altscan.calibrate_fast` → [ALTSCAN_CALIBRATION_15M.md](ALTSCAN_CALIBRATION_15M.md).
 
+**Kết quả nghiên cứu 6 tháng (06→12/2026, [ALTSCAN_RESEARCH.md](ALTSCAN_RESEARCH.md)):** HOT long **âm ngoài mẫu**
+(≈ −1%/lệnh sau phí, tệ hơn vào ngẫu nhiên); tháng 11 dương chủ yếu vì ngưỡng được chọn trên chính tháng đó. Tin HOT
+giờ ghi rõ "chỉ để theo dõi". Chiến lược duy nhất dương ổn định ngoài mẫu là **R – đảo chiều**: short coin vừa HOT khi
+thị trường alt yếu (trung vị 7d nhóm chính < 0), TP 10% / SL 5% / tối đa 24h → +0.56%/lệnh (CI90 +0.28…+0.85%),
+dương mọi tháng ngoài mẫu nhưng hơi âm 07/11→06/12. Bot chạy R ở **shadow** (`fade_mode`): ghi DB, tracker chấm theo
+short TP10/SL5/24h, hiện ở báo cáo ngày (🧪), digest có dòng trạng thái thị trường alt. Chuyển `fade_mode="alert"` chỉ
+khi tracker live xác nhận (≥ 50 lệnh, TB > 0).
+
 **HOT (gửi ngay):** B ≥ 85 và giá 24h < +30%, **hoặc** X ≥ 70. Mỗi coin cách nhau ít nhất 6h. Ngưỡng hiệu chỉnh trong
 [ALTSCAN_CALIBRATION.md](ALTSCAN_CALIBRATION.md): khoảng 8 tín hiệu/ngày, 31% đạt +20% trước −10% trong 72h (nền 8%).
 **Digest** 4h/lần (top X + top 5 mỗi loại + nhóm ngành nóng). **Báo cáo ngày** 08:00 VN (hiệu quả tín hiệu live).
@@ -64,6 +72,13 @@ DB: `data/altscan/altscan.db` (gitignored). Tuỳ chọn `ALTSCAN_TELEGRAM_CHAT_
 
 Bot dùng khoảng 120 MB RAM, mỗi vòng 15–25 giây, khoảng 600 request. Weight tối đa 1800/2400 mỗi phút,
 OI hist 300/1000 mỗi 5 phút.
+
+## Swing 1D/1W BTC/ETH trên cùng VPS
+
+`botdown/run_swing_signals.py --heartbeat` chạy bằng `swing-crypto.timer` lúc 07:10 VN (user `altscan`, sandbox, chỉ ghi `data/`).
+Chế độ ở `/etc/default/swing-crypto` (`SWING_ARGS="--dry-run"` để thử). Log: `journalctl -u swing-crypto`.
+Chạy tay: `systemctl start swing-crypto`. Lịch: `systemctl list-timers swing-crypto.timer`.
+File chống gửi trùng `data/swing/swing_sent.json` đã chuyển từ Mac; job launchd trên Mac đang disabled.
 
 ## An toàn chi phí và bảo mật
 

@@ -27,7 +27,7 @@ from typing import List, Optional
 
 import pandas as pd
 
-from altscan.alerts import format_daily, format_digest, format_hot, hot_header, stop_level
+from altscan.alerts import format_daily, format_digest, format_hot, hot_header, market_regime, stop_level
 from altscan.config import CFG, DATA_DIR, Config
 from altscan.scan import UniverseCache, print_table, run_scan
 from altscan.score import fast_mask, hot_kind
@@ -67,7 +67,7 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
 
     # ---------------------------------------------------------------- HOT alerts
     # 15m trigger in shadow mode: logged + tracked, never alerted, never blocks real alerts
-    shadow = ("F",) if cfg.fast_mode != "alert" else ()
+    shadow = tuple(k for k, mode in (("F", cfg.fast_mode), ("R", cfg.fade_mode)) if mode == "shadow")
     kinds = hot_kind(t, replace(cfg, hot_fast=None) if shadow else cfg)
     cand = t[kinds != ""].assign(kind=kinds[kinds != ""]).sort_values("X", ascending=False)
     blocks, ids = [], []
@@ -99,7 +99,25 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
                 oi_chg_4h=_f(r["oi_chg_4h"]), oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]),
                 tags=", ".join(x for x in (r["tags"], "shadow") if x), sectors=r["sectors"], sent=0)
             n_shadow += 1
-    log.info("HOT %d new (%d candidates before cooldown), 15m shadow %d", n_hot, len(cand), n_shadow)
+    # "R" fade: long-HOT coins while the alt market is weak → short candidate (shadow by default)
+    n_fade = 0
+    reg = market_regime(t)
+    if cfg.fade_mode != "off" and reg["alt7d"] < cfg.fade_alt7d_max:
+        long_hot = hot_kind(t, replace(cfg, hot_fast=None))
+        for sym, r in t[(long_hot != "").to_numpy()].iterrows():
+            last = store.last_alert(sym, kinds=("R",))
+            if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
+                continue
+            stop = float(r["close"]) * (1 + cfg.fade_sl_pct / 100)
+            store.add_signal(
+                ts=now, symbol=sym, kind="R", a=r["A"], b=r["B"], c=r["C"], x=r["X"], price=float(r["close"]),
+                stop=stop, chg_24h=_f(r["chg_24h"]), vol_x=_f(r["vol_x"]), oi_chg_4h=_f(r["oi_chg_4h"]),
+                oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]),
+                tags=", ".join(x for x in (r["tags"], "shadow" if cfg.fade_mode == "shadow" else "") if x),
+                sectors=r["sectors"], sent=0)
+            n_fade += 1
+    log.info("HOT %d new (%d candidates before cooldown), 15m shadow %d, fade %d (alt7d %.1f%%)",
+             n_hot, len(cand), n_shadow, n_fade, reg["alt7d"])
 
     # ---------------------------------------------------------------- outcomes
     n_upd = update_all(store, res.klines, cfg, fetch=lambda s: client.klines(s, "1h", 100), now=now)
@@ -127,7 +145,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
                     send, dry_run)
         store.set("last_daily", today)
 
-    return {"coins": len(t), "hot": n_hot, "shadow": n_shadow, "tracked": n_upd, "seconds": res.seconds}
+    return {"coins": len(t), "hot": n_hot, "shadow": n_shadow, "fade": n_fade, "tracked": n_upd,
+            "seconds": res.seconds}
 
 
 def _real(df: pd.DataFrame, shadow: tuple) -> pd.DataFrame:

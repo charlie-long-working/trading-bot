@@ -13,7 +13,7 @@ from altscan.store import stats
 from botdown.swing_common import h, now_vn
 
 FOOTER = "<i>Chỉ là bộ lọc để tự xem chart — không phải lời khuyên đầu tư.</i>"
-KIND_ICON = {"B": "🔥", "F": "⏱", "X": "🚀", "A": "🟡", "C": "💪"}
+KIND_ICON = {"B": "🔥", "F": "⏱", "R": "🔻", "X": "🚀", "A": "🟡", "C": "💪"}
 
 
 def _nan(x) -> bool:
@@ -86,7 +86,8 @@ def hot_header(n: int, track: Optional[Dict[str, float]] = None) -> str:
         head += (f"\n<i>Live đến nay: {track['n']} tín hiệu, đạt +20% trước −10%: {track['win']:.0f}%, "
                  f"dính −10% trước: {track['loss']:.0f}%</i>")
     else:
-        head += "\n<i>Backtest 30 ngày: ~31% tín hiệu đạt +20% trước −10% trong 72h (nền 8%)</i>"
+        head += ("\n<i>⚠️ Backtest 6 tháng: HOT long âm ngoài mẫu (≈ −1%/lệnh sau phí). "
+                 "Chỉ để theo dõi, không phải tín hiệu vào lệnh.</i>")
     return head
 
 
@@ -102,6 +103,13 @@ def usd(x) -> str:
     return f"${x / 1e6:.1f}M" if x >= 1e6 else f"${x / 1e3:.0f}k"
 
 
+def market_regime(table: pd.DataFrame) -> Dict[str, float]:
+    """Alt-market state from the main tier: median 7d % change and share above EMA50(4h)."""
+    t = table[table["tier"] != "small"] if "tier" in table else table
+    breadth = float((t["close"] > t["ema50_4h"]).mean()) if "ema50_4h" in t else float("nan")
+    return {"alt7d": float(t["chg_168h"].median()), "breadth": breadth}
+
+
 def format_digest(table: pd.DataFrame, btc: pd.Series, cfg, hot_last: int = 0,
                   track: Optional[Dict[str, float]] = None) -> List[str]:
     small = table[table["tier"] == "small"] if "tier" in table else table.iloc[:0]
@@ -115,6 +123,10 @@ def format_digest(table: pd.DataFrame, btc: pd.Series, cfg, hot_last: int = 0,
         f"BTC 24h {pct(btc.get('chg_24h'))} · 4h {pct(btc.get('chg_4h'))} · "
         f"Alt tăng 24h: {up:.0f}% · HOT {cfg.digest_every_h}h qua: {hot_last}",
     ]
+    reg = market_regime(table)
+    weak = reg["alt7d"] < cfg.fade_alt7d_max
+    head.append(f"Thị trường alt: trung vị 7d {pct(reg['alt7d'])} · trên EMA50 4h {reg['breadth'] * 100:.0f}% · "
+                + ("🔻 yếu (HOT dễ đảo chiều)" if weak else "🟢 không yếu"))
     if sec:
         head.append("Nhóm nóng (top 30): " + ", ".join(f"{h(k)} {v}" for k, v in sec.most_common(5)))
     if track and track.get("n", 0):

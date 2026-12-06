@@ -79,6 +79,14 @@ class FeatureTests(unittest.TestCase):
         # 4h indicators come from a 4h bar that had closed by `now`
         self.assertTrue(np.isfinite(f["rsi_4h"].iloc[-1]))
 
+    def test_zero_oi_gives_nan_not_inf(self):
+        kl = klines(flat_noise(300, seed=3))
+        vals = np.r_[np.zeros(50), np.linspace(1000, 1200, 250)]
+        f = hourly_features(kl, oi_frame(vals), 0.0, now=end_of(kl))
+        self.assertFalse(np.isinf(f[["oi_chg_1h", "oi_chg_4h", "oi_chg_24h"]].to_numpy(float)).any())
+        self.assertTrue(np.isnan(f["oi_chg_24h"].iloc[60]))           # base still zero 24h earlier
+        self.assertTrue(np.isfinite(f["oi_chg_24h"].iloc[-1]))
+
     def test_rs_rank_orders_symbols(self):
         rows = pd.DataFrame({"rs_24h": [5, 1, -3], "rs_72h": [10, 0, -5], "rs_168h": [20, 2, -1]},
                             index=["A", "B", "C"])
@@ -383,6 +391,103 @@ class TierTests(unittest.TestCase):
             assert_html(b)
         self.assertTrue(any("Coin nhỏ" in b for b in blocks))
         self.assertIn("🧊", format_hot("CUSDT", t.loc["CUSDT"], "X"))
+
+
+class BacktestTests(unittest.TestCase):
+    def _bars(self, rows):
+        t = pd.date_range(T0, periods=len(rows), freq="h")
+        return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=t)
+
+    def test_stop_checked_before_target_in_same_bar(self):
+        from altscan.backtest import Costs, ExitRule, simulate_trade
+        bars = self._bars([(100, 125, 85, 100)])
+        r = simulate_trade(100.0, 0, bars, None, ExitRule("x", sl_pct=10, tp_pct=20, max_hold_h=1),
+                           Costs(fee=0, slip_main=0, slip_small=0, funding=False), 0.0)
+        self.assertEqual(r["reason"], "stop")
+        self.assertAlmostEqual(r["net"], -0.10)
+
+    def test_gap_fills_at_open_and_costs(self):
+        from altscan.backtest import Costs, ExitRule, simulate_trade
+        bars = self._bars([(101, 102, 99, 101), (80, 82, 78, 81)])        # gap far below the stop
+        r = simulate_trade(100.0, 0, bars, None, ExitRule("x", sl_pct=10, tp_pct=20, max_hold_h=5),
+                           Costs(fee=0.0005, slip_main=0, slip_small=0, funding=False), 0.0)
+        self.assertEqual((r["reason"], r["hold_h"]), ("stop", 2))
+        self.assertAlmostEqual(r["net"], 80 / 100 - 1 - 0.001)
+
+    def test_trailing_and_funding(self):
+        from altscan.backtest import Costs, ExitRule, simulate_trade
+        bars = self._bars([(100, 112, 99, 111), (111, 113, 104, 105), (105, 106, 100, 101)])
+        fund = pd.DataFrame({"ts": [T0 + pd.Timedelta(hours=1)], "funding": [-0.002]})
+        rule = ExitRule("t", sl_pct=8, trail_act=10, trail_pct=5, max_hold_h=3)
+        r = simulate_trade(100.0, 0, bars, fund, rule, Costs(fee=0, slip_main=0, slip_small=0), 0.0)
+        self.assertEqual(r["reason"], "trail")                          # peak 112 → stop 106.4 hit in bar 2
+        self.assertAlmostEqual(r["exit_px"], 112 * 0.95)
+        self.assertAlmostEqual(r["net"], 112 * 0.95 / 100 - 1 + 0.002)   # negative funding is received
+
+    def test_time_exit_at_last_close(self):
+        from altscan.backtest import Costs, ExitRule, simulate_trade
+        bars = self._bars([(100, 101, 99, 100), (100, 103, 99, 102)])
+        r = simulate_trade(100.0, 0, bars, None, ExitRule("x", sl_pct=15, max_hold_h=2),
+                           Costs(fee=0, slip_main=0, slip_small=0, funding=False), 0.0)
+        self.assertEqual((r["reason"], r["exit_px"]), ("time", 102))
+
+    def test_short_mirrors_long(self):
+        from altscan.backtest import Costs, ExitRule, simulate_trade
+        nocost = Costs(fee=0, slip_main=0, slip_small=0)
+        bars = self._bars([(100, 103, 95, 96), (96, 97, 79, 80)])
+        fund = pd.DataFrame({"ts": [T0 + pd.Timedelta(hours=1)], "funding": [0.001]})
+        r = simulate_trade(100.0, 0, bars, fund, ExitRule("s", sl_pct=10, tp_pct=20, max_hold_h=5), nocost, 0.0, side=-1)
+        self.assertEqual(r["reason"], "target")
+        self.assertAlmostEqual(r["net"], 0.20 + 0.001)                 # short receives positive funding
+        up = self._bars([(100, 111, 99, 110)])
+        r2 = simulate_trade(100.0, 0, up, None, ExitRule("s", sl_pct=10, tp_pct=20, max_hold_h=5),
+                            Costs(fee=0, slip_main=0, slip_small=0, funding=False), 0.0, side=-1)
+        self.assertEqual(r2["reason"], "stop")
+        self.assertAlmostEqual(r2["net"], -0.10)
+
+    def test_portfolio_sizing_and_limits(self):
+        from altscan.backtest import PortfolioCfg, run_portfolio
+        t0 = pd.Timestamp("2026-11-10 01:00", tz="UTC")
+        rows = []
+        for i in range(4):
+            rows.append({"symbol": f"C{i}", "entry_time": t0 + pd.Timedelta(minutes=i), "entry_px": 100.0,
+                         "exit_time": t0 + pd.Timedelta(hours=5), "hold_h": 5, "net": 0.2, "sl_dist": 0.1,
+                         "path": np.array([101, 102, 103, 104, 120.0])})
+        pr = run_portfolio(pd.DataFrame(rows), PortfolioCfg(risk=0.01, max_pos=3))
+        self.assertEqual(pr["trades"], 3)                          # 4th skipped: max 3 positions
+        self.assertEqual(pr["skipped"]["full"], 1)
+        self.assertAlmostEqual(pr["final"], 1 + 3 * 0.1 * 0.2)     # notional = 1% / 10% = 0.1 × equity
+        self.assertAlmostEqual(pr["equity"].iloc[-1], pr["final"])
+
+
+class FadeTests(unittest.TestCase):
+    def test_short_tracker_win_and_loss(self):
+        from altscan.tracker import evaluate, kind_params
+        side, win, loss, horizon = kind_params("R", CFG)
+        self.assertEqual((side, win, loss, horizon), (-1, 10.0, 5.0, 24))
+        t = pd.date_range(T0, periods=3, freq="h")
+        down = pd.DataFrame({"high": [101.0, 100.0, 95.0], "low": [99.0, 92.0, 89.0], "close": [100.0, 93.0, 90.0]}, index=t)
+        self.assertEqual(evaluate(100.0, down, horizon, win, loss, side=side)["outcome"], "win")   # −11% low
+        up = pd.DataFrame({"high": [103.0, 106.0, 107.0], "low": [99.0, 101.0, 104.0], "close": [102.0, 105.0, 106.0]}, index=t)
+        r = evaluate(100.0, up, horizon, win, loss, side=side)
+        self.assertEqual(r["outcome"], "loss")                                                # +6% high
+        self.assertLess(r["max_dn"], 0)
+        self.assertEqual(kind_params("B", CFG), (1, CFG.win_pct, CFG.loss_pct, CFG.horizon_h))
+
+    def test_market_regime_and_digest_line(self):
+        from altscan.alerts import market_regime
+        t, btc = MessageAndStoreTests()._table()
+        t["tier"] = "main"
+        t["chg_168h"] = [-5.0, -2.0, 4.0]
+        t["ema50_4h"] = t["close"] * np.array([0.9, 1.1, 1.1])
+        reg = market_regime(t)
+        self.assertAlmostEqual(reg["alt7d"], -2.0)
+        self.assertAlmostEqual(reg["breadth"], 1 / 3)
+        blocks = format_digest(t, btc, CFG)
+        self.assertIn("Thị trường alt", blocks[0])
+        self.assertIn("yếu", blocks[0])
+        for b in blocks:
+            assert_html(b)
 
 
 def hourly_end(kl):
