@@ -225,5 +225,53 @@ class MessageAndStoreTests(unittest.TestCase):
             st.close()
 
 
+
+class WatchdogTests(unittest.TestCase):
+    def test_tx_accumulates_across_reboot_and_month(self):
+        from altscan.watchdog import accumulate_tx
+        self.assertEqual(accumulate_tx("2026-12", 1000, None, None, 0), 0)          # baseline
+        self.assertEqual(accumulate_tx("2026-12", 1500, "2026-12", 1000, 0), 500)
+        self.assertEqual(accumulate_tx("2026-12", 200, "2026-12", 1500, 500), 700)   # reboot reset
+        self.assertEqual(accumulate_tx("2027-01", 300, "2026-12", 200, 700), 100)    # new month
+
+    def test_crossed_levels_alert_once(self):
+        from altscan.watchdog import crossed
+        self.assertEqual(crossed(60, (50, 200), []), [50])
+        self.assertEqual(crossed(60, (50, 200), [50]), [])
+        self.assertEqual(crossed(250, (50, 200), [50]), [200])
+
+    def test_lifetime_reminder_schedule(self):
+        from altscan.watchdog import lifetime_due
+        self.assertIsNone(lifetime_due(40, 60, None))
+        self.assertEqual(lifetime_due(55.2, 60, None), 55)
+        self.assertIsNone(lifetime_due(57, 60, 55))
+        self.assertEqual(lifetime_due(60.1, 60, 55), 60)
+        self.assertIsNone(lifetime_due(62, 60, 60))
+        self.assertEqual(lifetime_due(63, 60, 60), 63)
+
+    def test_check_end_to_end(self):
+        from altscan import watchdog
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "w.db")
+            t0 = pd.Timestamp("2026-12-06 08:00", tz="UTC")
+            counters = iter([10 * watchdog.GB, 11 * watchdog.GB, 70 * watchdog.GB, 71 * watchdog.GB])
+            orig = watchdog.net_tx_bytes
+            watchdog.net_tx_bytes = lambda: next(counters)
+            try:
+                self.assertEqual(watchdog.check(st, CFG, t0), [])                       # baseline
+                self.assertEqual(watchdog.check(st, CFG, t0 + pd.Timedelta(hours=1)), [])
+                m = watchdog.check(st, CFG, t0 + pd.Timedelta(hours=2))                 # +59 GB
+                self.assertEqual(len(m), 1)
+                self.assertIn("60 GB", m[0])
+                assert_html(m[0])
+                late = watchdog.check(st, CFG, t0 + pd.Timedelta(days=55, hours=3))     # reminder
+                self.assertEqual(len(late), 1)
+                self.assertIn("Destroy", late[0])
+                assert_html(late[0])
+            finally:
+                watchdog.net_tx_bytes = orig
+                st.close()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,9 @@ class Config:
     win_pct: float = 20.0
     loss_pct: float = 10.0
     horizon_h: int = 72
+    # cost/safety watchdog (altscan/watchdog.py)
+    lifetime_days: int = 60                   # remind to download DB + destroy the VPS
+    tx_alert_gb: tuple = (50.0, 200.0, 500.0)  # outbound GB/month that means "not just the bot"
 
 
 CFG = Config()

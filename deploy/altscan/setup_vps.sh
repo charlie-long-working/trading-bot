@@ -18,6 +18,8 @@ if ! command -v python3 >/dev/null || ! python3 -c 'import venv, ensurepip' 2>/d
 fi
 command -v sqlite3 >/dev/null || apt-get install -y -qq sqlite3
 
+bash "$APP/deploy/altscan/harden_vps.sh"
+
 if ! swapon --show | grep -q .; then
   echo "== adding 1G swap"
   fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile

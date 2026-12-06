@@ -32,6 +32,7 @@ from altscan.scan import UniverseCache, print_table, run_scan
 from altscan.score import hot_kind
 from altscan.store import Store, stats
 from altscan.tracker import update_all
+from altscan.watchdog import check as watchdog_check, tx_summary
 from botdown.swing_common import deliver, h, now_vn, split_messages
 from data_loaders.binance_futures import BinanceBlocked, BinanceFutures
 
@@ -89,6 +90,10 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     n_upd = update_all(store, res.klines, cfg, fetch=lambda s: client.klines(s, "1h", 100), now=now)
     store.save_scan(now, t)
 
+    # ---------------------------------------------------------------- cost / safety watchdog
+    for m in watchdog_check(store, cfg, now):
+        deliver([m], send, dry_run)
+
     # ---------------------------------------------------------------- digest every N hours (VN clock)
     vn = now_vn()
     slot = f"{vn:%Y-%m-%d}/{vn.hour // cfg.digest_every_h}"
@@ -127,6 +132,9 @@ def print_stats(store: Store) -> None:
           f"to {df['ts'].max():%Y-%m-%d %H:%M} UTC · sent {int(df['sent'].sum())}")
     print(df.groupby("kind")["outcome"].value_counts().unstack(fill_value=0).to_string())
     print("overall:", {k: round(v, 1) for k, v in stats(df).items()})
+    month, gb = tx_summary(store)
+    if month:
+        print(f"outbound traffic {month}: {gb:.2f} GB · first run {store.get('first_run')}")
     cols = ["ts", "symbol", "kind", "x", "b", "price", "outcome", "max_up", "max_dn", "ret_24h"]
     print(df.sort_values("ts").tail(20)[cols].to_string(index=False))
 

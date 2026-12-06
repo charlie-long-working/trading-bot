@@ -37,7 +37,7 @@ DB: `data/altscan/altscan.db` (gitignored). Tuỳ chọn `ALTSCAN_TELEGRAM_CHAT_
    deploy/altscan/push.sh root@<IP> --env
    ```
    Script copy code (không gồm `.env`, chỉ copy các dòng `TELEGRAM_*` khi có `--env`) rồi chạy `setup_vps.sh`:
-   ping Binance (dừng nếu bị chặn), tạo swap 1G, user `altscan`, venv, chạy test, cài systemd `altscan.service`
+   ping Binance (dừng nếu bị chặn), khoá bảo mật máy (`harden_vps.sh`), tạo swap 1G, user `altscan`, venv, chạy test, cài systemd `altscan.service`
    ở chế độ **`--dry-run`**: chỉ ghi log, chưa gửi Telegram.
 3. Xem log và thống kê sau khoảng 24h:
    ```bash
@@ -53,6 +53,37 @@ DB: `data/altscan/altscan.db` (gitignored). Tuỳ chọn `ALTSCAN_TELEGRAM_CHAT_
 
 Bot dùng khoảng 120 MB RAM, mỗi vòng 15–25 giây, khoảng 600 request. Weight tối đa 1800/2400 mỗi phút,
 OI hist 300/1000 mỗi 5 phút.
+
+## An toàn chi phí và bảo mật
+
+Vultr không cho tự đặt trần chi tiêu hằng tháng. Riêng con bot thì tối đa bằng giá gói (~$6/tháng). Hoá đơn chỉ to
+nếu tài khoản hoặc máy bị chiếm, hoặc tự bật thêm dịch vụ.
+
+**Tự động (script làm sẵn):**
+
+| Biện pháp | Ở đâu |
+| --- | --- |
+| SSH chỉ cho đăng nhập bằng key, tắt mật khẩu (chỉ bật khi root đã có key, tránh tự khoá mình) | `deploy/altscan/harden_vps.sh` |
+| Firewall ufw: chặn mọi kết nối vào, chỉ mở 22/tcp có giới hạn tốc độ | `harden_vps.sh` |
+| fail2ban chặn IP dò mật khẩu SSH | `harden_vps.sh` |
+| Tự cài bản vá bảo mật, tự reboot 02:30 VN khi cần (bot tự chạy lại) | `harden_vps.sh` |
+| Log tối đa 200 MB, không thể làm đầy ổ đĩa | `harden_vps.sh` |
+| Service chạy bằng user riêng, sandbox systemd (chỉ ghi được `data/`), RAM tối đa 600 MB | `deploy/altscan/altscan.service` |
+| Báo Telegram khi VPS gửi ra quá 50 / 200 / 500 GB trong tháng (bot chỉ dùng ~1 GB, vượt mức là dấu hiệu máy bị chiếm) | `altscan/watchdog.py` |
+| Nhắc tải DB rồi **Destroy** VPS vào ngày 55, 60, sau đó cứ 3 ngày một lần | `altscan/watchdog.py` (`lifetime_days`) |
+| `--stats` hiện lưu lượng gửi ra trong tháng | `altscan/run.py` |
+
+Ở chế độ `--dry-run`, cảnh báo watchdog chỉ in vào log. Bật gửi thật thì cảnh báo mới về Telegram.
+
+**Việc bạn tự làm trên tài khoản (bot không làm thay được):**
+
+- [ ] Vultr → Account → Authentication: bật **2FA**, dùng mật khẩu riêng, mạnh.
+- [ ] **Trần cứng ở phía thẻ:** dùng thẻ ảo hoặc thẻ phụ và đặt hạn mức giao dịch online quốc tế trong app ngân hàng
+      (ví dụ 300–500k VND/tháng). Hoặc không lưu thẻ mà nạp trước qua PayPal: hết tiền thì máy bị tạm dừng, không bị trừ thêm.
+- [ ] Không tạo **API key** Vultr (Account → API để tắt). Khoá này có toàn quyền tạo máy.
+- [ ] Khi tạo VPS: **tắt Auto Backups**, không tạo Snapshot, không thêm Block Storage hay IP phụ.
+- [ ] Mỗi tuần mở Billing xem *pending charges*, nên khoảng $1.5/tuần.
+- [ ] Hết sóng: **Destroy**, không phải Stop.
 
 ## Giới hạn
 
