@@ -19,7 +19,7 @@ $SSH "$HOST" 'command -v rsync >/dev/null || (apt-get update -qq && DEBIAN_FRONT
 
 rsync -az --delete --exclude '__pycache__' --exclude 'reports/' \
   --rsync-path="mkdir -p /opt/altscan && rsync" \
-  altscan data_loaders botdown notify tests deploy "$HOST:/opt/altscan/"
+  altscan data_loaders botdown notify exchange tests deploy "$HOST:/opt/altscan/"
 
 if [ "${2:-}" = "--env" ]; then
   grep -E '^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|ALTSCAN_TELEGRAM_CHAT_ID)=' .env \
