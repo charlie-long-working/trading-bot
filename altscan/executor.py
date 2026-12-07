@@ -225,3 +225,29 @@ class Executor:
         self.store.db.execute("UPDATE trades SET status='closed', closed=?, exit_reason=? WHERE id=?",
                               (_iso(now), reason, tid))
         self.store.db.commit()
+
+
+def main(argv=None) -> int:
+    """`python -m altscan.executor --check`: verify keys and account setup without placing any order."""
+    import argparse
+    ap = argparse.ArgumentParser(description="altscan auto-trading: read-only account check")
+    ap.add_argument("--check", action="store_true")
+    ap.parse_args(argv)
+    c = from_env()
+    if c is None:
+        print("ALTSCAN_TRADE chưa bật (off)")
+        return 1
+    venue = getattr(c, "venue", "binance")
+    print(f"sàn: {venue} · {'DEMO' if c.demo else 'TIỀN THẬT'}")
+    try:
+        print(f"chế độ vị thế: {'HEDGE (cần đổi sang one-way/net)' if c.hedge_mode() else 'one-way OK'}")
+        print(f"vốn USDT: {c.equity_usdt():.2f} · khả dụng {c.available_usdt():.2f}")
+        print(f"vị thế đang mở: {list(c.positions()) or 'không'}")
+    except BinanceUMError as e:
+        print(f"LỖI: {e}")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
