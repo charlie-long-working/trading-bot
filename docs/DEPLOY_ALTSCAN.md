@@ -28,6 +28,8 @@ dương mọi tháng ngoài mẫu nhưng hơi âm 07/11→06/12. Bot chạy R �
 short TP10/SL5/24h, hiện ở báo cáo ngày (🧪), digest có dòng trạng thái thị trường alt. Chuyển `fade_mode="alert"` chỉ
 khi tracker live xác nhận (≥ 50 lệnh, TB > 0).
 
+**Từ 08/12/2026 (theo [ALTSCAN_FILTERS.md](ALTSCAN_FILTERS.md), user duyệt):** R gửi tin thật (`fade_mode="alert"`) nhưng chỉ khi thêm L/S tài khoản ≥ 2 và OI ≥ $2M, TP 4 ATR / SL 2 ATR (4h) / 48h. Long HOT chỉ gửi khi OI/vốn hoá ≥ 0.2 hoặc top trader L/S TK ≤ 1 (còn lại ghi shadow `L`). Mỗi tin có vào / TP / SL / giữ tối đa / R:R; tracker chấm đúng mức đó. Backup DB trước deploy: `/root/altscan.db.bak-20261208`.
+
 **HOT (gửi ngay):** B ≥ 85 và giá 24h < +30%, **hoặc** X ≥ 70. Mỗi coin cách nhau ít nhất 6h. Ngưỡng hiệu chỉnh trong
 [ALTSCAN_CALIBRATION.md](ALTSCAN_CALIBRATION.md): khoảng 8 tín hiệu/ngày, 31% đạt +20% trước −10% trong 72h (nền 8%).
 **Digest** 4h/lần (top X + top 5 mỗi loại + nhóm ngành nóng). **Báo cáo ngày** 08:00 VN (hiệu quả tín hiệu live).
