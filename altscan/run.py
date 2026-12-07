@@ -56,7 +56,7 @@ _MCAP = McapCache()
 
 def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCache, dry_run: bool,
           top: int = 0, force_digest: bool = False, force_daily: bool = False,
-          symbols: Optional[List[str]] = None, mcap: Optional[McapCache] = None) -> dict:
+          symbols: Optional[List[str]] = None, mcap: Optional[McapCache] = None, executor=None) -> dict:
     send = _send_fn(dry_run)
     res = run_scan(client, cfg, cache, symbols)
     t = res.table
@@ -89,7 +89,7 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     cand = cand[~fade.reindex(cand.index).fillna(False).to_numpy()]      # short R wins over long on the same coin
     rejected = cand[~gate.reindex(cand.index).fillna(False).to_numpy()]
     cand = cand[gate.reindex(cand.index).fillna(False).to_numpy()]
-    blocks, ids = [], []
+    blocks, ids, to_trade = [], [], []
     real_kinds = tuple(k for k in ("B", "X", "A", "C", "F", "R") if k not in shadow)
     track = stats(store.signals_df().pipe(lambda d: d[d["kind"].isin(real_kinds)] if len(d) else d))
     for sym, r in cand.iterrows():
@@ -98,6 +98,7 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             continue
         lv = levels(r, r["kind"], cfg)
         ids.append(_add(store, now, sym, r, r["kind"], lv))
+        to_trade.append((ids[-1], sym, r["kind"], lv, _f(r.get("qv24")) or 0.0))
         blocks.append(format_hot(sym, r, r["kind"], btc_note, lv=lv))
     for sym, r in rejected.iterrows():
         last = store.last_alert(sym, kinds=("L",))
@@ -114,12 +115,22 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
         n_fade += 1
         if cfg.fade_mode == "alert":
             ids.append(sid)
+            to_trade.append((sid, sym, "R", lv, _f(r.get("qv24")) or 0.0))
             blocks.append(format_fade(sym, r, lv, reg["alt7d"], btc_note))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
         if ok and not dry_run:
             store.mark_sent(ids)
     n_hot = len(blocks)
+    # ---------------------------------------------------------------- auto-trading (ALTSCAN_TRADE=demo|live)
+    if executor is not None:
+        lines = executor.manage(now)
+        for sid, sym, kind, lv, qv in to_trade:
+            lines.append(executor.open(sid, sym, kind, lv, qv, now))
+        for ln in lines:
+            log.info("trade: %s", ln)
+        if lines:
+            deliver([f"🤖 <b>Bot lệnh ({executor.mode})</b>\n" + "\n".join(h(x) for x in lines)], send, dry_run)
     n_shadow = 0
     if shadow and cfg.hot_fast is not None:
         for sym, r in t[fast_mask(t, cfg).to_numpy()].iterrows():
@@ -235,12 +246,17 @@ def main(argv=None) -> int:
         return 0
     client = BinanceFutures()
     cache = UniverseCache()
+    from altscan.executor import Executor, from_env
+    um = from_env()
+    executor = Executor(um, store) if um is not None else None
+    if executor:
+        log.info("auto-trading ON (%s)", executor.mode)
     syms = [s.strip().upper() for s in a.symbols.split(",")] if a.symbols else None
     fails, last_err = 0, ""
     try:
         while True:
             try:
-                out = cycle(client, store, CFG, cache, a.dry_run, a.top, a.digest, a.daily, syms)
+                out = cycle(client, store, CFG, cache, a.dry_run, a.top, a.digest, a.daily, syms, executor=executor)
                 log.info("cycle ok %s", out)
                 fails = 0
             except BinanceBlocked as e:

@@ -1,0 +1,216 @@
+"""
+Auto-trading of altscan alerts on Binance USD-M futures (off by default).
+
+    ALTSCAN_TRADE=demo  BINANCE_DEMO_API_KEY=…  BINANCE_DEMO_API_SECRET=…   # Demo Trading (fake money)
+    ALTSCAN_TRADE=live  BINANCE_API_KEY=…       BINANCE_API_SECRET=…        # real money
+
+Per alert (long kinds that passed the screener gate, short "R"):
+  size     notional = equity × risk_pct / SL distance           (lose ≈ risk_pct of equity at the stop)
+           capped by max_vol_frac × 24h quote volume (thin coins get smaller orders), by equity × max_leverage
+           / max_positions, and by available margin; skipped below the exchange min notional.
+  entry    MARKET order, then SL (STOP_MARKET) and TP (TAKE_PROFIT_MARKET) as close-position algo orders on the
+           exchange, at the alert's % distances re-anchored to the actual fill. If the SL cannot be placed the
+           position is closed at market straight away.
+  exits    TP/SL on the exchange; time exit at hold_h by a reduce-only MARKET; leftover TP/SL of a closed
+           position are cancelled each cycle.
+Guards: one-way mode only, max_positions, no second position on the same coin, no new entries after
+daily_loss_pct equity drawdown in the VN day, isolated margin, leverage max_leverage.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+from dataclasses import dataclass
+from typing import Dict, List, Optional
+
+import pandas as pd
+
+from altscan.screener import Levels
+from altscan.store import Store, _iso
+from exchange.binance_um import BinanceUM, BinanceUMError, round_price
+
+log = logging.getLogger("altscan")
+
+TRADES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    signal_id INTEGER, mode TEXT NOT NULL, symbol TEXT NOT NULL, kind TEXT, side INTEGER NOT NULL,
+    qty REAL NOT NULL, entry REAL NOT NULL, tp REAL, sl REAL, notional REAL, risk_usdt REAL,
+    opened TEXT NOT NULL, hold_h INTEGER, status TEXT NOT NULL DEFAULT 'open',   -- open | closed | error
+    closed TEXT, exit_reason TEXT, note TEXT
+);
+"""
+
+
+@dataclass(frozen=True)
+class TradeCfg:
+    risk_pct: float = 1.0            # % equity lost if the SL is hit
+    max_positions: int = 3
+    max_leverage: int = 5
+    max_vol_frac: float = 0.0005     # notional ≤ this × 24h quote volume
+    daily_loss_pct: float = 3.0      # no new entries after this equity drawdown in the VN day
+    min_notional_usdt: float = 6.0
+
+
+def from_env() -> Optional[BinanceUM]:
+    """Reads ALTSCAN_TRADE + keys from the environment or the repo .env (chmod 600 on the VPS)."""
+    import notify.telegram  # noqa: F401 — loads <repo>/.env into os.environ without overriding
+    mode = os.environ.get("ALTSCAN_TRADE", "off").lower()
+    if mode == "demo":
+        return BinanceUM(os.environ.get("BINANCE_DEMO_API_KEY", ""), os.environ.get("BINANCE_DEMO_API_SECRET", ""), demo=True)
+    if mode == "live":
+        return BinanceUM(os.environ.get("BINANCE_API_KEY", ""), os.environ.get("BINANCE_API_SECRET", ""), demo=False)
+    return None
+
+
+class Executor:
+    def __init__(self, client: BinanceUM, store: Store, tc: TradeCfg = TradeCfg()):
+        self.c, self.store, self.tc = client, store, tc
+        self.mode = "demo" if client.demo else "live"
+        store.db.executescript(TRADES_SCHEMA)
+        store.db.commit()
+
+    # ------------------------------------------------------------------ helpers
+    def open_trades(self) -> List[dict]:
+        rows = self.store.db.execute("SELECT * FROM trades WHERE status='open' AND mode=?", (self.mode,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def _day_guard(self, equity: float, now: pd.Timestamp) -> bool:
+        """True = new entries allowed. Day start equity stored per VN day."""
+        day = (now.tz_convert("Asia/Ho_Chi_Minh")).strftime("%Y-%m-%d")
+        key = f"trade_day_start_{self.mode}_{day}"
+        start = self.store.get(key)
+        if start is None:
+            self.store.set(key, str(equity))
+            return True
+        return equity >= float(start) * (1 - self.tc.daily_loss_pct / 100)
+
+    def size(self, equity: float, available: float, entry: float, sl_dist: float, qv24: float,
+             n_open: int) -> float:
+        """Notional in USDT (0 = skip)."""
+        if sl_dist <= 0 or equity <= 0:
+            return 0.0
+        notional = equity * self.tc.risk_pct / 100 / sl_dist
+        caps = [equity * self.tc.max_leverage / self.tc.max_positions,
+                available * self.tc.max_leverage * 0.9]
+        if qv24 and not math.isnan(qv24):
+            caps.append(qv24 * self.tc.max_vol_frac)
+        notional = min([notional] + caps)
+        return notional if notional >= self.tc.min_notional_usdt else 0.0
+
+    # ------------------------------------------------------------------ entry
+    def open(self, signal_id: int, symbol: str, kind: str, lv: Levels, qv24: float, now: pd.Timestamp) -> str:
+        """Place one trade. Returns a short Vietnamese status line for Telegram/log."""
+        try:
+            if self.c.hedge_mode():
+                return "⛔ tài khoản đang ở Hedge Mode, bot chỉ chạy One-way"
+            pos = self.c.positions()
+            if symbol in pos:
+                return f"⏭ {symbol}: đã có vị thế"
+            n_open = len(pos)
+            if n_open >= self.tc.max_positions:
+                return f"⏭ {symbol}: đủ {self.tc.max_positions} lệnh mở"
+            equity, avail = self.c.equity_usdt(), self.c.available_usdt()
+            if not self._day_guard(equity, now):
+                return f"⏸ {symbol}: đã lỗ ≥ {self.tc.daily_loss_pct:g}% trong ngày, tạm dừng vào lệnh"
+            sl_dist = abs(lv.sl / lv.entry - 1)
+            tp_dist = abs(lv.tp / lv.entry - 1)
+            notional = self.size(equity, avail, lv.entry, sl_dist, qv24, n_open)
+            f = self.c.filters(symbol)
+            qty = math.floor(notional / lv.entry / f["step"] + 1e-9) * f["step"]
+            qty = min(qty, f["max_qty"])
+            if notional <= 0 or qty < f["min_qty"] or qty * lv.entry < max(f["min_notional"], self.tc.min_notional_usdt):
+                return f"⏭ {symbol}: khối lượng quá nhỏ (vốn/thanh khoản)"
+            lev = max(1, min(self.tc.max_leverage, math.ceil(notional / max(avail, 1e-9) * 1.1)))
+            self.c.set_isolated(symbol)
+            self.c.set_leverage(symbol, lev)
+            side, close_side = ("BUY", "SELL") if lv.side > 0 else ("SELL", "BUY")
+            cid = f"as{signal_id}"
+            o = self.c.market(symbol, side, qty, client_id=cid)
+            fill = float(o.get("avgPrice") or 0) or lv.entry
+            filled = float(o.get("executedQty") or qty)
+            if lv.side > 0:
+                sl, tp = fill * (1 - sl_dist), fill * (1 + tp_dist)
+                sl, tp = round_price(sl, f["tick"], up=True), round_price(tp, f["tick"])
+            else:
+                sl, tp = fill * (1 + sl_dist), fill * (1 - tp_dist)
+                sl, tp = round_price(sl, f["tick"]), round_price(tp, f["tick"], up=True)
+            try:
+                self.c.close_order(symbol, "SL", close_side, sl, client_id=f"{cid}sl")
+            except BinanceUMError as e:
+                log.error("SL failed %s: %s → closing at market", symbol, e)
+                self.c.market(symbol, close_side, filled, reduce_only=True, client_id=f"{cid}x")
+                self._record(signal_id, symbol, kind, lv, filled, fill, tp, sl, notional, equity, now,
+                             status="error", note=f"SL lỗi: {e.msg}")
+                return f"⚠️ {symbol}: đặt SL lỗi ({e.msg}), đã đóng lệnh ngay"
+            note = ""
+            try:
+                self.c.close_order(symbol, "TP", close_side, tp, client_id=f"{cid}tp")
+            except BinanceUMError as e:
+                note = f"TP lỗi: {e.msg}"
+                log.error("TP failed %s: %s (SL is in place)", symbol, e)
+            self._record(signal_id, symbol, kind, lv, filled, fill, tp, sl, filled * fill, equity, now, note=note)
+            side_vn = "LONG" if lv.side > 0 else "SHORT"
+            return (f"✅ {'DEMO ' if self.c.demo else ''}{side_vn} {symbol} {filled:g} @ {fill:g} "
+                    f"(${filled * fill:,.0f}, x{lev}) · TP {tp:g} · SL {sl:g}"
+                    + (f" · ⚠️ {note}" if note else ""))
+        except BinanceUMError as e:
+            log.error("trade %s: %s", symbol, e)
+            return f"⚠️ {symbol}: lỗi sàn {e.code} {e.msg}"
+
+    def _record(self, signal_id, symbol, kind, lv, qty, entry, tp, sl, notional, equity, now,
+                status="open", note=""):
+        self.store.db.execute(
+            "INSERT INTO trades(signal_id, mode, symbol, kind, side, qty, entry, tp, sl, notional, risk_usdt, opened,"
+            " hold_h, status, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (signal_id, self.mode, symbol, kind, lv.side, qty, entry, tp, sl, notional,
+             equity * self.tc.risk_pct / 100, _iso(now), lv.hold_h, status, note))
+        self.store.db.commit()
+
+    # ------------------------------------------------------------------ every cycle
+    def manage(self, now: pd.Timestamp) -> List[str]:
+        """Time exits, mark trades closed by TP/SL, cancel leftover TP/SL. Returns Telegram lines."""
+        out: List[str] = []
+        try:
+            pos = self.c.positions()
+        except BinanceUMError as e:
+            log.error("positions: %s", e)
+            return out
+        for t in self.open_trades():
+            sym = t["symbol"]
+            p = pos.get(sym)
+            if p is None or (p["amt"] > 0) != (t["side"] > 0):
+                self._close_row(t["id"], now, "tp/sl")
+                self._cancel(sym)
+                out.append(f"🏁 {sym}: lệnh đã đóng trên sàn (TP/SL)")
+                continue
+            if now - pd.Timestamp(t["opened"]) >= pd.Timedelta(hours=int(t["hold_h"] or 72)):
+                try:
+                    self.c.market(sym, "SELL" if p["amt"] > 0 else "BUY", abs(p["amt"]), reduce_only=True,
+                                  client_id=f"as{t['signal_id']}t")
+                    self._cancel(sym)
+                    self._close_row(t["id"], now, "time")
+                    out.append(f"⏱ {sym}: hết {t['hold_h']}h, đã đóng lệnh (PnL chưa thực hiện {p['upnl']:+.2f} USDT)")
+                except BinanceUMError as e:
+                    out.append(f"⚠️ {sym}: đóng lệnh hết giờ lỗi {e.msg}")
+        # TP/SL left behind on coins with no position
+        try:
+            for o in self.c.open_close_orders():
+                if o.get("symbol") not in pos and str(o.get("clientAlgoId", "")).startswith("as"):
+                    self._cancel(o["symbol"])
+        except BinanceUMError as e:
+            log.warning("open algo orders: %s", e)
+        return out
+
+    def _cancel(self, symbol: str) -> None:
+        try:
+            self.c.cancel_close_orders(symbol)
+        except BinanceUMError as e:
+            log.warning("cancel algo %s: %s", symbol, e)
+
+    def _close_row(self, tid: int, now: pd.Timestamp, reason: str) -> None:
+        self.store.db.execute("UPDATE trades SET status='closed', closed=?, exit_reason=? WHERE id=?",
+                              (_iso(now), reason, tid))
+        self.store.db.commit()
