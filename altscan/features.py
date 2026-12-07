@@ -116,9 +116,14 @@ def hourly_features(kl: pd.DataFrame, oi: Optional[pd.DataFrame] = None,
         for k in (1, 4, 24):
             past = _asof(ts, v, t - np.timedelta64(k, "h"), pd.Timedelta(hours=2))
             f[f"oi_chg_{k}h"] = _pct_change(now_oi, past)
+        if "oi_value" in o:
+            f["oi_usd"] = _asof(ts, o["oi_value"].to_numpy(float), t, pd.Timedelta(hours=2))
+        else:
+            f["oi_usd"] = now_oi * c.to_numpy(float)
     else:
         for k in (1, 4, 24):
             f[f"oi_chg_{k}h"] = np.nan
+        f["oi_usd"] = np.nan
 
     if isinstance(funding, pd.DataFrame) and len(funding):
         fu = funding.sort_values("ts")

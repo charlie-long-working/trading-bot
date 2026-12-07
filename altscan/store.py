@@ -37,7 +37,10 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
 SIGNAL_FIELDS = ["ts", "symbol", "kind", "a", "b", "c", "x", "price", "stop", "chg_24h", "vol_x",
-                 "oi_chg_4h", "oi_chg_24h", "funding", "tags", "sectors", "sent"]
+                 "oi_chg_4h", "oi_chg_24h", "funding", "tags", "sectors", "sent", "target", "hold_h",
+                 "oi_mcap", "ls_acc", "top_acc"]
+# columns added after the first deploy (ALTER TABLE on open)
+MIGRATIONS = {"target": "REAL", "hold_h": "INTEGER", "oi_mcap": "REAL", "ls_acc": "REAL", "top_acc": "REAL"}
 
 
 def _iso(t: pd.Timestamp) -> str:
@@ -51,6 +54,11 @@ class Store:
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(signals)")}
+        for col, typ in MIGRATIONS.items():
+            if col not in have:
+                self.db.execute(f"ALTER TABLE signals ADD COLUMN {col} {typ}")
+        self.db.commit()
 
     def close(self) -> None:
         self.db.close()

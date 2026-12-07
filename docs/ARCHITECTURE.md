@@ -49,6 +49,7 @@ Crypto-only. VN equities → `../stock`. VRE / property → `../real-estate`.
 3. `altscan/features.py` (vector hoá, không look-ahead; `fast_features` cho nến 15m → điểm F) → `altscan/score.py` A/B/C/X + `hot_kind` (SoT quy tắc HOT, dùng chung với `calibrate`)
 4. `altscan/run.py`: HOT (cooldown 6h) → `tracker` (+20%/−10%/72h) → digest 4h → báo cáo 08:00 VN; SQLite `data/altscan/altscan.db`
 5. Nghiên cứu: `altscan/backtest.py` (lệnh thật, phí/trượt/funding, danh mục) · `altscan/history.py` (6 tháng, Binance Vision metrics) · `altscan/research.py` → `docs/ALTSCAN_BACKTEST.md`, `docs/ALTSCAN_RESEARCH.md`. Shadow kinds: F (15m), R (đảo chiều short khi alt yếu).
+5b. Bộ lọc screener (07/12/2026): `altscan/screener.py` (vốn hoá CoinGecko `data_loaders/coingecko.py`, OI $, L/S Binance chỉ cho ứng viên HOT, mức TP/SL `levels`) → long HOT chỉ gửi khi OI/mcap ≥ 0.2 hoặc top trader TK ≤ 1 (còn lại shadow `L`); short R gửi khi alt yếu & L/S TK ≥ 2 & OI ≥ $2M, TP 4 ATR / SL 2 ATR / 48h. Backtest `python -m altscan.filter_study` → `docs/ALTSCAN_FILTERS.md`.
 6. Ngưỡng: `altscan/config.py`, hiệu chỉnh bằng `python -m altscan.calibrate` → `docs/ALTSCAN_CALIBRATION.md`. Deploy: `docs/DEPLOY_ALTSCAN.md`
 
 ## Data flow — OI Telegram (cron :45 UTC, GitHub giãn ~5 lần/ngày)

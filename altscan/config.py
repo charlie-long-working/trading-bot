@@ -46,11 +46,24 @@ class Config:
     # "R" fade: short a long-HOT coin when the alt market is weak (median 7d return of the main tier < 0).
     # 6-month research (2026-06 → 11): +0.56%/trade out-of-sample, CI90 +0.28…+0.85%, every month > 0,
     # but slightly negative 2026-11-07 → 12-06 → shadow until the live tracker confirms it.
-    fade_mode: str = "shadow"                 # "shadow" | "alert" | "off"
+    # 2026-12-07 filter study (docs/ALTSCAN_FILTERS.md, 6 months): R AND account L/S ≥ 2 AND OI ≥ $2M →
+    # ~2/day, +1.2%/trade (CI90 +0.5…+2.0%) with TP 4 ATR / SL 2 ATR / 48h, positive 7/7 months, in and out of sample.
+    fade_mode: str = "alert"                  # "shadow" | "alert" | "off"
     fade_alt7d_max: float = 0.0               # market filter: median 7d % change of main tier below this
-    fade_tp_pct: float = 10.0
-    fade_sl_pct: float = 5.0
-    fade_hold_h: int = 24
+    fade_ls_min: Optional[float] = 2.0        # all-accounts long/short ratio ≥ this (crowd long)
+    fade_min_oi_usd: float = 2e6
+    fade_tp_atr: float = 4.0                  # target = entry − 4 × ATR(4h)
+    fade_sl_atr: Optional[float] = 2.0        # stop = entry + 2 × ATR(4h); None → % levels below
+    fade_tp_pct: float = 12.0                 # fallback when ATR is missing
+    fade_sl_pct: float = 6.0
+    fade_hold_h: int = 48
+    # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2
+    # OR top-trader account L/S ≤ 1 → ~4/day, +0.56%/trade, 5/7 months > 0, CI90 −0.2…+1.4% (weak edge).
+    # Rejected HOT are stored as shadow kind "L" so the live tracker keeps comparing both.
+    long_gate: bool = True
+    long_oi_mcap_min: Optional[float] = 0.2
+    long_top_acc_max: Optional[float] = 1.0
+    mcap_refresh_h: float = 6.0
     kline15_limit: int = 499                  # 15m bars (~5.2 days), weight 2
     oi15_limit: int = 12                      # 15m OI points (3h)
     cooldown_h: float = 6.0

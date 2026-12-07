@@ -462,8 +462,9 @@ class BacktestTests(unittest.TestCase):
 
 class FadeTests(unittest.TestCase):
     def test_short_tracker_win_and_loss(self):
+        from dataclasses import replace
         from altscan.tracker import evaluate, kind_params
-        side, win, loss, horizon = kind_params("R", CFG)
+        side, win, loss, horizon = kind_params("R", replace(CFG, fade_tp_pct=10.0, fade_sl_pct=5.0, fade_hold_h=24))
         self.assertEqual((side, win, loss, horizon), (-1, 10.0, 5.0, 24))
         t = pd.date_range(T0, periods=3, freq="h")
         down = pd.DataFrame({"high": [101.0, 100.0, 95.0], "low": [99.0, 92.0, 89.0], "close": [100.0, 93.0, 90.0]}, index=t)
@@ -488,6 +489,95 @@ class FadeTests(unittest.TestCase):
         self.assertIn("yếu", blocks[0])
         for b in blocks:
             assert_html(b)
+
+
+class ScreenerTests(unittest.TestCase):
+    def _t(self):
+        return pd.DataFrame({
+            "close": [1.0, 2.0, 3.0, 4.0], "atr_4h": [0.05, np.nan, 0.1, 0.1],
+            "oi_mcap": [0.25, 0.05, np.nan, 0.1], "top_acc": [1.4, 0.9, np.nan, 1.2],
+            "ls_acc": [2.5, 1.2, 3.0, 2.1], "oi_usd": [5e6, 5e6, 1e6, 3e6],
+        }, index=["AUSDT", "BUSDT", "CUSDT", "DUSDT"])
+
+    def test_long_gate_is_or_and_nan_fails(self):
+        from dataclasses import replace
+        from altscan.screener import long_gate
+        t = self._t()
+        self.assertEqual(long_gate(t, CFG).tolist(), [True, True, False, False])
+        self.assertTrue(long_gate(t, replace(CFG, long_gate=False)).all())
+
+    def test_fade_needs_weak_market_crowd_long_and_oi(self):
+        from altscan.screener import fade_mask
+        t = self._t()
+        hot = pd.Series(True, index=t.index)
+        self.assertEqual(fade_mask(t, hot, -3.0, CFG).tolist(), [True, False, False, True])
+        self.assertFalse(fade_mask(t, hot, 1.0, CFG).any())                      # alt market not weak
+        self.assertFalse(fade_mask(t, pd.Series(False, index=t.index), -3.0, CFG).any())
+
+    def test_levels_long_short_and_fallback(self):
+        from altscan.screener import levels
+        t = self._t()
+        lv = levels(t.loc["AUSDT"], "B", CFG)
+        self.assertEqual((lv.side, lv.hold_h), (1, CFG.horizon_h))
+        self.assertAlmostEqual(lv.tp, 1.2)
+        self.assertAlmostEqual(lv.sl, 0.9)
+        s = levels(t.loc["AUSDT"], "R", CFG)                                    # ATR 0.05 → SL +0.10, TP −0.20
+        self.assertEqual(s.side, -1)
+        self.assertAlmostEqual(s.sl, 1.0 + CFG.fade_sl_atr * 0.05)
+        self.assertAlmostEqual(s.tp, 1.0 - CFG.fade_tp_atr * 0.05)
+        self.assertAlmostEqual(s.rr, CFG.fade_tp_atr / CFG.fade_sl_atr)
+        f = levels(t.loc["BUSDT"], "R", CFG)                                    # no ATR → % levels
+        self.assertAlmostEqual(f.sl, 2.0 * (1 + CFG.fade_sl_pct / 100))
+        self.assertAlmostEqual(f.tp, 2.0 * (1 - CFG.fade_tp_pct / 100))
+
+    def test_alert_blocks_are_valid_html_with_levels(self):
+        from altscan.alerts import format_fade
+        from altscan.screener import levels
+        t, _ = MessageAndStoreTests()._table()
+        r = t.loc["B<&>USDT"].copy()
+        r["oi_usd"], r["oi_mcap"], r["ls_acc"], r["top_acc"], r["qv24"] = 3e6, 0.31, 2.4, 1.7, 2e7
+        lv = levels(r, "R", CFG)
+        msg = format_fade("B<&>USDT", r, lv, -4.0, "BTC <dump>")
+        assert_html(msg)
+        self.assertIn("SHORT", msg)
+        self.assertIn("TP", msg)
+        msg = format_hot("B<&>USDT", r, "B", None, lv=levels(r, "B", CFG))
+        assert_html(msg)
+        self.assertIn("LONG", msg)
+        self.assertIn("OI/vốn hoá 0.31", msg)
+
+    def test_store_migrates_old_db_and_tracker_uses_stored_levels(self):
+        import sqlite3
+        from altscan.store import SCHEMA
+        from altscan.tracker import update_all
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.db"
+            db = sqlite3.connect(path)
+            db.executescript(SCHEMA)                                             # pre-migration schema
+            db.close()
+            st = Store(path)
+            now = T0 + pd.Timedelta(minutes=10)
+            st.add_signal(ts=now, symbol="AUSDT", kind="R", a=0, b=90, c=0, x=70, price=100.0, stop=104.0,
+                          target=92.0, hold_h=48, tags="", sectors="", sent=0)
+            close = np.r_[100.0, 99.0, 96.0, 93.0, 91.0, np.full(60, 91.0)]
+            kl = klines(close, spread=0.001)
+            n = update_all(st, {"AUSDT": kl}, CFG, now=end_of(kl))
+            self.assertEqual(n, 1)
+            r = st.signals_df().iloc[0]
+            self.assertEqual(r["outcome"], "win")                                # −8% target before +4% stop
+            self.assertEqual(int(r["done"]), 1)                                  # 48h horizon from the row
+            st.close()
+
+    def test_coingecko_matching(self):
+        from data_loaders.coingecko import match_binance, split_base
+        self.assertEqual(split_base("1000PEPEUSDT"), ("pepe", 1000.0))
+        self.assertEqual(split_base("1INCHUSDT"), ("1inch", 1.0))
+        self.assertEqual(split_base("1MBABYDOGEUSDT"), ("babydoge", 1e6))
+        mk = [{"id": "pepe", "symbol": "pepe", "current_price": 1e-5, "market_cap": 4e9, "circulating_supply": 4e14},
+              {"id": "fake-pepe", "symbol": "pepe", "current_price": 2.0, "market_cap": 1e6, "circulating_supply": 5e5}]
+        m = match_binance(mk, {"1000PEPEUSDT": 0.0101, "NOPEUSDT": 1.0})
+        self.assertEqual(list(m), ["1000PEPEUSDT"])
+        self.assertEqual(m["1000PEPEUSDT"].cg_id, "pepe")
 
 
 def hourly_end(kl):

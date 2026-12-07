@@ -85,6 +85,13 @@ def update_all(store: Store, klines: Dict[str, pd.DataFrame], cfg,
         k = kl.set_index("open_time").sort_index()
         bars = k[(k.index > alert_hour) & (k["close_time"] <= now)]
         side, win, loss, horizon = kind_params(s["kind"], cfg)
+        keys = s.keys()
+        if "target" in keys and s["target"] and s["stop"] and s["price"]:
+            # levels stored with the alert (screener.levels): exactly what the alert told the user
+            entry = float(s["price"])
+            win = abs(float(s["target"]) / entry - 1) * 100
+            loss = abs(float(s["stop"]) / entry - 1) * 100
+            horizon = int(s["hold_h"] or horizon)
         res = evaluate(float(s["price"]), bars, horizon, win, loss, side=side)
         store.update_outcome(s["id"], **res)
         n += 1

@@ -124,6 +124,19 @@ class BinanceFutures:
         raw = self.get("/futures/data/openInterestHist", p, weight=1)
         return oi_to_df(raw)
 
+    LS_ENDPOINTS = {"ls_acc": "/futures/data/globalLongShortAccountRatio",
+                    "top_acc": "/futures/data/topLongShortAccountRatio",
+                    "top_pos": "/futures/data/topLongShortPositionRatio"}
+
+    def ls_ratios(self, symbol: str, period: str = "1h") -> Dict[str, float]:
+        """Latest long/short ratios: all accounts, top-trader accounts, top-trader positions (3 requests)."""
+        out: Dict[str, float] = {}
+        for key, path in self.LS_ENDPOINTS.items():
+            raw = self.get(path, {"symbol": symbol, "period": period, "limit": 1}, weight=1)
+            if raw:
+                out[key] = float(raw[-1]["longShortRatio"])
+        return out
+
     def oi_hist_range(self, symbol: str, hours: int = 720, period: str = "1h") -> pd.DataFrame:
         """Up to 30 days of OI history (`hours` worth of `period` points), paging backwards 500 at a time."""
         per_hour = {"5m": 12, "15m": 4, "30m": 2, "1h": 1}.get(period, 1)

@@ -51,8 +51,48 @@ def short_name(symbol: str) -> str:
     return symbol[:-4] if symbol.endswith("USDT") else symbol
 
 
+def trade_line(lv) -> str:
+    """🎯 LONG/SHORT entry · TP · SL · hold · R:R (lv = screener.Levels)."""
+    side = "LONG" if lv.side > 0 else "SHORT"
+    return (f"🎯 <b>{side}</b> vào <code>{px(lv.entry)}</code> · TP <code>{px(lv.tp)}</code> "
+            f"({pct((lv.tp / lv.entry - 1) * 100)}) · SL <code>{px(lv.sl)}</code> ({pct((lv.sl / lv.entry - 1) * 100)})"
+            f" · giữ tối đa {lv.hold_h}h · R:R {lv.rr:.1f}")
+
+
+def screener_line(r: pd.Series) -> str:
+    parts = []
+    if not _nan(r.get("oi_usd")):
+        parts.append(f"OI {usd(r['oi_usd'])}")
+    if not _nan(r.get("oi_mcap")):
+        parts.append(f"OI/vốn hoá {r['oi_mcap']:.2f}")
+    if not _nan(r.get("qv24")):
+        parts.append(f"Vol 24h {usd(r['qv24'])}")
+    if not _nan(r.get("ls_acc")):
+        parts.append(f"L/S tài khoản {r['ls_acc']:.2f}")
+    if not _nan(r.get("top_acc")):
+        parts.append(f"top trader {r['top_acc']:.2f}")
+    return " · ".join(parts)
+
+
+def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[str] = None) -> str:
+    lines = [
+        f"{KIND_ICON['R']} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL['R'])}",
+        trade_line(lv),
+        f"Giá 24h {pct(r['chg_24h'])} · 7d {pct(r['chg_168h'])} · alt trung vị 7d {pct(alt7d)} · "
+        f"Funding {pct(r['funding'] * 100, 3)} · RSI 4h {r['rsi_4h']:.0f}",
+        screener_line(r),
+        f"<i>{h(lv.how)} · backtest 6 tháng ≈ +1%/lệnh sau phí, 7/7 tháng dương</i>",
+    ]
+    if r.get("tags"):
+        lines.append(f"⚠️ {h(r['tags'])}")
+    if btc_note:
+        lines.append(f"⚠️ {h(btc_note)}")
+    lines.append(tv_link(symbol))
+    return "\n".join(x for x in lines if x)
+
+
 def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = None,
-               track: Optional[Dict[str, float]] = None) -> str:
+               track: Optional[Dict[str, float]] = None, lv=None) -> str:
     stop = stop_level(r)
     lines = [
         f"{KIND_ICON.get(kind, '🔥')} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL.get(kind, kind))} · "
@@ -62,6 +102,12 @@ def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = N
         f"OI 4h {pct(r['oi_chg_4h'])} · 24h {pct(r['oi_chg_24h'])} · Funding {pct(r['funding'] * 100, 3)}",
         f"RSI 4h {r['rsi_4h']:.0f} · Vô hiệu dưới <code>{px(stop)}</code> ({pct((stop / r['close'] - 1) * 100)}, 1.5 ATR 4h)",
     ]
+    if lv is not None:
+        lines[3] = f"RSI 4h {r['rsi_4h']:.0f}"
+        lines.insert(1, trade_line(lv))
+    scr = screener_line(r)
+    if scr:
+        lines.append(scr)
     if kind == "F" or (r.get("F") is not None and not _nan(r.get("F")) and r.get("F", 0) >= 70):
         brk = "đỉnh 72h" if r.get("brk15_72h") else ("đỉnh 24h" if r.get("brk15_24h") else "gần đỉnh")
         lines.insert(1, f"⏱ Nến 15m: F {r['F']:.0f} · phá {brk} · vol 15m x{r.get('vol_x15', float('nan')):.1f} · "
@@ -86,8 +132,8 @@ def hot_header(n: int, track: Optional[Dict[str, float]] = None) -> str:
         head += (f"\n<i>Live đến nay: {track['n']} tín hiệu, đạt +20% trước −10%: {track['win']:.0f}%, "
                  f"dính −10% trước: {track['loss']:.0f}%</i>")
     else:
-        head += ("\n<i>⚠️ Backtest 6 tháng: HOT long âm ngoài mẫu (≈ −1%/lệnh sau phí). "
-                 "Chỉ để theo dõi, không phải tín hiệu vào lệnh.</i>")
+        head += ("\n<i>Backtest 6 tháng: long có lọc ≈ +0.5%/lệnh (chưa chắc chắn), short R ≈ +1%/lệnh. "
+                 "Tự xem chart trước khi vào lệnh.</i>")
     return head
 
 

@@ -27,9 +27,11 @@ from typing import List, Optional
 
 import pandas as pd
 
-from altscan.alerts import format_daily, format_digest, format_hot, hot_header, market_regime, stop_level
+from altscan.alerts import (format_daily, format_digest, format_fade, format_hot, hot_header, market_regime,
+                            stop_level)
 from altscan.config import CFG, DATA_DIR, Config
 from altscan.scan import UniverseCache, print_table, run_scan
+from altscan.screener import McapCache, add_mcap, add_positioning, fade_mask, levels, long_gate
 from altscan.score import fast_mask, hot_kind
 from altscan.store import Store, stats
 from altscan.tracker import update_all
@@ -49,12 +51,18 @@ def _send_fn(dry_run: bool):
     return send_message
 
 
+_MCAP = McapCache()
+
+
 def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCache, dry_run: bool,
           top: int = 0, force_digest: bool = False, force_daily: bool = False,
-          symbols: Optional[List[str]] = None) -> dict:
+          symbols: Optional[List[str]] = None, mcap: Optional[McapCache] = None) -> dict:
     send = _send_fn(dry_run)
     res = run_scan(client, cfg, cache, symbols)
     t = res.table
+    mcap = mcap or _MCAP
+    _MCAP.ttl = cfg.mcap_refresh_h * 3600
+    t = add_mcap(t, mcap.get(t["close"].astype(float).to_dict()))
     now = res.started
     log.info("scan %d coins in %.0fs (%d req, %d errors)", len(t), res.seconds, client.requests, len(res.errors))
     if top:
@@ -66,22 +74,47 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
         btc_note = f"BTC đang giảm {btc['chg_4h']:.1f}% trong 4h"
 
     # ---------------------------------------------------------------- HOT alerts
-    # 15m trigger in shadow mode: logged + tracked, never alerted, never blocks real alerts
-    shadow = tuple(k for k, mode in (("F", cfg.fast_mode), ("R", cfg.fade_mode)) if mode == "shadow")
-    kinds = hot_kind(t, replace(cfg, hot_fast=None) if shadow else cfg)
-    cand = t[kinds != ""].assign(kind=kinds[kinds != ""]).sort_values("X", ascending=False)
+    # shadow kinds: logged + tracked, never alerted, never block real alerts.
+    # F = 15m trigger, R = short fade (when fade_mode == "shadow"), L = long HOT rejected by the screener gate
+    shadow = tuple(k for k, mode in (("F", cfg.fast_mode), ("R", cfg.fade_mode),
+                                     ("L", "shadow" if cfg.long_gate else "off")) if mode == "shadow")
+    kinds = hot_kind(t, replace(cfg, hot_fast=None) if "F" in shadow else cfg)
+    long_hot = hot_kind(t, replace(cfg, hot_fast=None)) != ""
+    reg = market_regime(t)
+    # long/short ratios only for HOT candidates (3 requests each)
+    t = add_positioning(client, t, list(t.index[(kinds != "") | long_hot]))
+    fade = fade_mask(t, long_hot, reg["alt7d"], cfg)
+    gate = long_gate(t, cfg)
+    cand = t[(kinds != "").to_numpy()].assign(kind=kinds[kinds != ""]).sort_values("X", ascending=False)
+    cand = cand[~fade.reindex(cand.index).fillna(False).to_numpy()]      # short R wins over long on the same coin
+    rejected = cand[~gate.reindex(cand.index).fillna(False).to_numpy()]
+    cand = cand[gate.reindex(cand.index).fillna(False).to_numpy()]
     blocks, ids = [], []
-    track = stats(_real(store.signals_df(), shadow))
+    real_kinds = tuple(k for k in ("B", "X", "A", "C", "F", "R") if k not in shadow)
+    track = stats(store.signals_df().pipe(lambda d: d[d["kind"].isin(real_kinds)] if len(d) else d))
     for sym, r in cand.iterrows():
         last = store.last_alert(sym, exclude=shadow)
         if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
             continue
-        sid = store.add_signal(
-            ts=now, symbol=sym, kind=r["kind"], a=r["A"], b=r["B"], c=r["C"], x=r["X"], price=float(r["close"]),
-            stop=float(stop_level(r)), chg_24h=_f(r["chg_24h"]), vol_x=_f(r["vol_x"]), oi_chg_4h=_f(r["oi_chg_4h"]),
-            oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]), tags=r["tags"], sectors=r["sectors"], sent=0)
-        ids.append(sid)
-        blocks.append(format_hot(sym, r, r["kind"], btc_note))
+        lv = levels(r, r["kind"], cfg)
+        ids.append(_add(store, now, sym, r, r["kind"], lv))
+        blocks.append(format_hot(sym, r, r["kind"], btc_note, lv=lv))
+    for sym, r in rejected.iterrows():
+        last = store.last_alert(sym, kinds=("L",))
+        if last is None or now - last >= timedelta(hours=cfg.cooldown_h):
+            _add(store, now, sym, r, "L", levels(r, "L", cfg), extra_tag="shadow")
+    # "R" short: long-HOT coin + weak alt market + crowd long (account L/S) → alert (or shadow)
+    n_fade = 0
+    for sym, r in t[fade.to_numpy()].iterrows():
+        last = store.last_alert(sym, kinds=("R",))
+        if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
+            continue
+        lv = levels(r, "R", cfg)
+        sid = _add(store, now, sym, r, "R", lv, extra_tag="shadow" if cfg.fade_mode == "shadow" else "")
+        n_fade += 1
+        if cfg.fade_mode == "alert":
+            ids.append(sid)
+            blocks.append(format_fade(sym, r, lv, reg["alt7d"], btc_note))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
         if ok and not dry_run:
@@ -99,25 +132,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
                 oi_chg_4h=_f(r["oi_chg_4h"]), oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]),
                 tags=", ".join(x for x in (r["tags"], "shadow") if x), sectors=r["sectors"], sent=0)
             n_shadow += 1
-    # "R" fade: long-HOT coins while the alt market is weak → short candidate (shadow by default)
-    n_fade = 0
-    reg = market_regime(t)
-    if cfg.fade_mode != "off" and reg["alt7d"] < cfg.fade_alt7d_max:
-        long_hot = hot_kind(t, replace(cfg, hot_fast=None))
-        for sym, r in t[(long_hot != "").to_numpy()].iterrows():
-            last = store.last_alert(sym, kinds=("R",))
-            if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
-                continue
-            stop = float(r["close"]) * (1 + cfg.fade_sl_pct / 100)
-            store.add_signal(
-                ts=now, symbol=sym, kind="R", a=r["A"], b=r["B"], c=r["C"], x=r["X"], price=float(r["close"]),
-                stop=stop, chg_24h=_f(r["chg_24h"]), vol_x=_f(r["vol_x"]), oi_chg_4h=_f(r["oi_chg_4h"]),
-                oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]),
-                tags=", ".join(x for x in (r["tags"], "shadow" if cfg.fade_mode == "shadow" else "") if x),
-                sectors=r["sectors"], sent=0)
-            n_fade += 1
-    log.info("HOT %d new (%d candidates before cooldown), 15m shadow %d, fade %d (alt7d %.1f%%)",
-             n_hot, len(cand), n_shadow, n_fade, reg["alt7d"])
+    log.info("HOT %d sent (%d long candidates, %d rejected by gate), 15m shadow %d, short R %d (alt7d %.1f%%)",
+             n_hot, len(cand), len(rejected), n_shadow, n_fade, reg["alt7d"])
 
     # ---------------------------------------------------------------- outcomes
     n_upd = update_all(store, res.klines, cfg, fetch=lambda s: client.klines(s, "1h", 100), now=now)
@@ -147,6 +163,16 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
 
     return {"coins": len(t), "hot": n_hot, "shadow": n_shadow, "fade": n_fade, "tracked": n_upd,
             "seconds": res.seconds}
+
+
+def _add(store: Store, now, sym: str, r: pd.Series, kind: str, lv, extra_tag: str = "") -> int:
+    return store.add_signal(
+        ts=now, symbol=sym, kind=kind, a=r["A"], b=r["B"], c=r["C"], x=r["X"], price=float(r["close"]),
+        stop=float(lv.sl), target=float(lv.tp), hold_h=int(lv.hold_h), chg_24h=_f(r["chg_24h"]),
+        vol_x=_f(r["vol_x"]), oi_chg_4h=_f(r["oi_chg_4h"]), oi_chg_24h=_f(r["oi_chg_24h"]),
+        funding=_f(r["funding"]), oi_mcap=_f(r.get("oi_mcap")), ls_acc=_f(r.get("ls_acc")),
+        top_acc=_f(r.get("top_acc")), tags=", ".join(x for x in (r["tags"], extra_tag) if x),
+        sectors=r["sectors"], sent=0)
 
 
 def _real(df: pd.DataFrame, shadow: tuple) -> pd.DataFrame:
