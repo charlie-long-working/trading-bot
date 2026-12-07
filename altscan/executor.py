@@ -3,6 +3,9 @@ Auto-trading of altscan alerts on Binance USD-M futures (off by default).
 
     ALTSCAN_TRADE=demo  BINANCE_DEMO_API_KEY=…  BINANCE_DEMO_API_SECRET=…   # Demo Trading (fake money)
     ALTSCAN_TRADE=live  BINANCE_API_KEY=…       BINANCE_API_SECRET=…        # real money
+    ALTSCAN_TRADE=okx-demo  OKX_DEMO_API_KEY=… OKX_DEMO_API_SECRET=… OKX_DEMO_PASSPHRASE=…
+    ALTSCAN_TRADE=okx-live  OKX_API_KEY=…      OKX_API_SECRET=…      OKX_PASSPHRASE=…
+Signals always come from Binance data; on OKX only coins listed there are traded (others: alert only).
 
 Per alert (long kinds that passed the screener gate, short "R"):
   size     notional = equity × risk_pct / SL distance           (lose ≈ risk_pct of equity at the stop)
@@ -58,6 +61,11 @@ def from_env() -> Optional[BinanceUM]:
     """Reads ALTSCAN_TRADE + keys from the environment or the repo .env (chmod 600 on the VPS)."""
     import notify.telegram  # noqa: F401 — loads <repo>/.env into os.environ without overriding
     mode = os.environ.get("ALTSCAN_TRADE", "off").lower()
+    if mode in ("okx-demo", "okx-live"):
+        from exchange.okx_swap import OKXSwap
+        pre = "OKX_DEMO_" if mode == "okx-demo" else "OKX_"
+        return OKXSwap(os.environ.get(pre + "API_KEY", ""), os.environ.get(pre + "API_SECRET", ""),
+                       os.environ.get(pre + "PASSPHRASE", ""), demo=mode == "okx-demo")
     if mode == "demo":
         return BinanceUM(os.environ.get("BINANCE_DEMO_API_KEY", ""), os.environ.get("BINANCE_DEMO_API_SECRET", ""), demo=True)
     if mode == "live":
@@ -68,7 +76,8 @@ def from_env() -> Optional[BinanceUM]:
 class Executor:
     def __init__(self, client: BinanceUM, store: Store, tc: TradeCfg = TradeCfg()):
         self.c, self.store, self.tc = client, store, tc
-        self.mode = "demo" if client.demo else "live"
+        venue = getattr(client, "venue", "binance")
+        self.mode = ("demo" if client.demo else "live") if venue == "binance" else f"{venue}-{'demo' if client.demo else 'live'}"
         store.db.executescript(TRADES_SCHEMA)
         store.db.commit()
 
@@ -104,6 +113,8 @@ class Executor:
     def open(self, signal_id: int, symbol: str, kind: str, lv: Levels, qv24: float, now: pd.Timestamp) -> str:
         """Place one trade. Returns a short Vietnamese status line for Telegram/log."""
         try:
+            if hasattr(self.c, "supports") and not self.c.supports(symbol):
+                return f"⏭ {symbol}: không có trên {getattr(self.c, 'venue', 'sàn').upper()}, chỉ báo tin"
             if self.c.hedge_mode():
                 return "⛔ tài khoản đang ở Hedge Mode, bot chỉ chạy One-way"
             pos = self.c.positions()

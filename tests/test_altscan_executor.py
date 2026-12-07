@@ -218,3 +218,86 @@ class ClientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OKXTests(unittest.TestCase):
+    INST = [{"instId": "PEPE-USDT-SWAP", "settleCcy": "USDT", "state": "live", "ctVal": "10000000",
+             "lotSz": "0.1", "minSz": "0.1", "tickSz": "0.0000001", "maxMktSz": "1000000"},
+            {"instId": "ONE-USDT-SWAP", "settleCcy": "USDT", "state": "live", "ctVal": "100",
+             "lotSz": "1", "minSz": "1", "tickSz": "0.000001", "maxMktSz": "100000"}]
+
+    def _client(self, routes):
+        import json as _json
+        from exchange.okx_swap import OKXSwap
+        sent = []
+
+        class Resp:
+            def __init__(self, data, status=200):
+                self.status_code, self._d = status, data
+
+            def json(self):
+                return self._d
+
+        class Sess:
+            trust_env = True
+
+            def request(self, method, url, data=None, headers=None, timeout=None):
+                sent.append({"method": method, "url": url, "body": _json.loads(data) if data else None, "headers": headers})
+                for (m, frag), payload in routes.items():
+                    if m == method and frag in url:
+                        return Resp({"code": "0", "data": payload})
+                return Resp({"code": "0", "data": []})
+
+            def get(self, url, timeout=None):
+                return Resp({"symbols": [{"symbol": "1000PEPEUSDT", "quoteAsset": "USDT", "contractType": "PERPETUAL"},
+                                         {"symbol": "ONEUSDT", "quoteAsset": "USDT", "contractType": "PERPETUAL"}]})
+
+        c = OKXSwap("k", "s", "p", demo=True, session=Sess())
+        return c, sent
+
+    def test_symbol_mapping_and_units(self):
+        from exchange.okx_swap import binance_to_okx
+        self.assertEqual(binance_to_okx("1000PEPEUSDT"), ("PEPE-USDT-SWAP", 1000.0))
+        self.assertEqual(binance_to_okx("ONEUSDT"), ("ONE-USDT-SWAP", 1.0))
+        c, _ = self._client({("GET", "instruments"): self.INST})
+        self.assertTrue(c.supports("1000PEPEUSDT"))
+        self.assertFalse(c.supports("BLESSUSDT"))
+        f = c.filters("1000PEPEUSDT")                          # 0.1 contract × 1e7 PEPE / 1000 = 1000 units
+        self.assertAlmostEqual(f["step"], 1000.0)
+        self.assertAlmostEqual(f["tick"], 0.0001)
+
+    def test_market_order_and_fill_in_binance_units(self):
+        c, sent = self._client({("GET", "instruments"): self.INST,
+                                ("POST", "/trade/order"): [{"ordId": "1", "sCode": "0"}],
+                                ("GET", "/trade/order"): [{"avgPx": "0.00001", "accFillSz": "2"}]})
+        r = c.market("1000PEPEUSDT", "BUY", 2000.0, client_id="as7")
+        body = next(x for x in sent if x["method"] == "POST")["body"]
+        self.assertEqual(body, {"instId": "PEPE-USDT-SWAP", "tdMode": "isolated", "side": "buy",
+                                "ordType": "market", "sz": "0.2", "clOrdId": "as7"})
+        self.assertAlmostEqual(float(r["avgPrice"]), 0.01)       # per 1000 PEPE
+        self.assertAlmostEqual(float(r["executedQty"]), 20000.0)  # 2 contracts × 1e7 / 1000
+        h = sent[-1]["headers"]
+        self.assertEqual(h["x-simulated-trading"], "1")
+        self.assertIn("OK-ACCESS-SIGN", h)
+
+    def test_stop_order_body_and_positions(self):
+        c, sent = self._client({("GET", "instruments"): self.INST,
+                                ("GET", "/account/positions"): [{"instId": "ONE-USDT-SWAP", "pos": "-5", "avgPx": "0.01",
+                                                                 "upl": "-1", "markPx": "0.011", "posSide": "net"}],
+                                ("POST", "order-algo"): [{"algoId": "9", "sCode": "0"}]})
+        self.assertEqual(c.positions()["ONEUSDT"]["amt"], -500.0)
+        c.close_order("ONEUSDT", "SL", "BUY", 0.0105, client_id="as7sl")
+        body = next(x for x in sent if x["method"] == "POST")["body"]
+        self.assertEqual(body["slTriggerPx"], "0.0105")
+        self.assertEqual(body["sz"], "5")
+        self.assertTrue(body["reduceOnly"])
+        self.assertEqual(body["slTriggerPxType"], "mark")
+
+    def test_executor_skips_coin_missing_on_okx(self):
+        c, _ = self._client({("GET", "instruments"): self.INST})
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "o.db")
+            ex = Executor(c, st)
+            self.assertEqual(ex.mode, "okx-demo")
+            self.assertIn("không có trên OKX", ex.open(1, "BLESSUSDT", "B", lv_long(), 1e9, NOW))
+            st.close()
