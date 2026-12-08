@@ -60,7 +60,7 @@ class Config:
     # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2
     # OR top-trader account L/S ≤ 1 → ~4/day, +0.56%/trade, 5/7 months > 0, CI90 −0.2…+1.4% (weak edge).
     # Rejected HOT are stored as shadow kind "L" so the live tracker keeps comparing both.
-    long_gate: bool = True
+    long_gate: bool = False             # user 08/12: báo mọi long HOT (backtest 5 năm: gate chỉ +0.28%/lệnh)
     long_oi_mcap_min: Optional[float] = 0.2
     long_top_acc_max: Optional[float] = 1.0
     mcap_refresh_h: float = 6.0

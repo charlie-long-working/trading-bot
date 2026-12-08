@@ -503,7 +503,7 @@ class ScreenerTests(unittest.TestCase):
         from dataclasses import replace
         from altscan.screener import long_gate
         t = self._t()
-        self.assertEqual(long_gate(t, CFG).tolist(), [True, True, False, False])
+        self.assertEqual(long_gate(t, replace(CFG, long_gate=True)).tolist(), [True, True, False, False])
         self.assertTrue(long_gate(t, replace(CFG, long_gate=False)).all())
 
     def test_fade_needs_weak_market_crowd_long_and_oi(self):
