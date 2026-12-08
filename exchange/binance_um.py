@@ -154,6 +154,14 @@ class BinanceUM:
     def cancel_close_orders(self, symbol: str) -> None:
         self._req("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})
 
+    def closed_pnl(self, symbol: str, since_ms: int) -> Optional[dict]:
+        """Realized PnL + commissions + funding on this coin since `since_ms` (None until a close is booked)."""
+        rows = self._req("GET", "/fapi/v1/income", {"symbol": symbol, "startTime": int(since_ms), "limit": 1000})
+        if not any(r.get("incomeType") == "REALIZED_PNL" for r in rows):
+            return None
+        keep = ("REALIZED_PNL", "COMMISSION", "FUNDING_FEE")
+        return {"pnl": sum(float(r.get("income") or 0) for r in rows if r.get("incomeType") in keep), "exit": None}
+
     def open_close_orders(self, symbol: Optional[str] = None) -> List[dict]:
         r = self._req("GET", "/fapi/v1/openAlgoOrders", {"symbol": symbol})
         return r if isinstance(r, list) else r.get("orders", [])

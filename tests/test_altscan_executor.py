@@ -162,6 +162,69 @@ class ExecutorTests(unittest.TestCase):
         self.assertNotIn("BUSDT", um.pos)
 
 
+class PnLTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "p.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_close_reports_realized_pnl_when_booked(self):
+        um = FakeUM()
+        um.booked = {}
+        um.closed_pnl = lambda sym, since: um.booked.get(sym)
+        ex = Executor(um, self.store, TradeCfg())
+        ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
+        um.pos.pop("AUSDT")                                                       # TP hit on the exchange
+        self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=15)), [])          # not booked yet → wait
+        um.booked["AUSDT"] = {"pnl": 20.0, "exit": 1.2}
+        lines = ex.manage(NOW + pd.Timedelta(minutes=30))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("AUSDT LONG chốt lời: +20.00 USDT (+2.0R)", lines[0])
+        self.assertIn("1 → 1.2", lines[0])
+        self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=45)), [])          # reported once
+        rep = ex.daily_report(NOW + pd.Timedelta(hours=1))
+        self.assertIn("thắng 1/1 · +20.00 USDT", rep)
+        self.assertIn("Lũy kế: 1 lệnh · thắng 100% · +20.00 USDT", rep)
+
+    def test_loss_and_give_up_after_wait(self):
+        um = FakeUM()
+        um.closed_pnl = lambda sym, since: None
+        ex = Executor(um, self.store, TradeCfg())
+        ex.open(1, "BUSDT", "R", lv_short(), 1e9, NOW)
+        um.pos.pop("BUSDT")
+        self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=15)), [])
+        lines = ex.manage(NOW + pd.Timedelta(hours=3))
+        self.assertIn("xem trên sàn", lines[0])
+        um.closed_pnl = lambda sym, since: {"pnl": -10.2, "exit": 1.05}
+        ex.open(2, "CUSDT", "R", lv_short(), 1e9, NOW + pd.Timedelta(hours=3))
+        um.pos.pop("CUSDT")
+        line = ex.manage(NOW + pd.Timedelta(hours=4))[0]
+        self.assertIn("🔴 CUSDT SHORT cắt lỗ: -10.20 USDT", line)
+
+    def test_daily_report_none_without_trades_and_shows_open(self):
+        um = FakeUM()
+        ex = Executor(um, self.store, TradeCfg())
+        self.assertIsNone(ex.daily_report(NOW))
+        ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
+        um.pos["AUSDT"]["upnl"] = -3.0
+        rep = ex.daily_report(NOW + pd.Timedelta(hours=1))
+        self.assertIn("Đang mở: 1 lệnh (AUSDT) · chưa chốt -3.00 USDT", rep)
+        self.assertIn("Vốn: 1,000.00 USDT", rep)
+
+    def test_old_trades_table_is_migrated(self):
+        self.store.db.executescript("""CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER,
+            mode TEXT NOT NULL, symbol TEXT NOT NULL, kind TEXT, side INTEGER NOT NULL, qty REAL NOT NULL,
+            entry REAL NOT NULL, tp REAL, sl REAL, notional REAL, risk_usdt REAL, opened TEXT NOT NULL, hold_h INTEGER,
+            status TEXT NOT NULL DEFAULT 'open', closed TEXT, exit_reason TEXT, note TEXT);
+            INSERT INTO trades(mode, symbol, side, qty, entry, opened, status, closed)
+            VALUES('demo', 'XUSDT', 1, 1, 1, '2026-12-01T00:00:00+00:00', 'closed', '2026-12-01T01:00:00+00:00');""")
+        ex = Executor(FakeUM(), self.store, TradeCfg())
+        self.assertEqual(ex.manage(NOW), [])                                      # old closed rows not re-reported
+
+
 class ClientTests(unittest.TestCase):
     def test_fmt_and_rounding(self):
         self.assertEqual(_fmt(123.456789, 0.001), "123.456")
@@ -214,7 +277,6 @@ class ClientTests(unittest.TestCase):
     def test_missing_keys(self):
         with self.assertRaises(ValueError):
             BinanceUM("", "", demo=True)
-
 
 if __name__ == "__main__":
     unittest.main()
@@ -301,3 +363,14 @@ class OKXTests(unittest.TestCase):
             self.assertEqual(ex.mode, "okx-demo")
             self.assertIn("không có trên OKX", ex.open(1, "BLESSUSDT", "B", lv_long(), 1e9, NOW))
             st.close()
+
+    def test_positions_history_sum_since_open(self):
+        c, sent = self._client({("GET", "instruments"): self.INST,
+                                ("GET", "positions-history"): [
+                                    {"instId": "PEPE-USDT-SWAP", "uTime": "2000", "realizedPnl": "-1.5", "closeAvgPx": "0.0000121"},
+                                    {"instId": "PEPE-USDT-SWAP", "uTime": "500", "realizedPnl": "9", "closeAvgPx": "0.00001"}]})
+        r = c.closed_pnl("1000PEPEUSDT", 1000)
+        self.assertEqual(r["pnl"], -1.5)
+        self.assertAlmostEqual(r["exit"], 0.0121)
+        self.assertIn("instId=PEPE-USDT-SWAP", next(x for x in sent if "positions-history" in x["url"])["url"])
+        self.assertIsNone(c.closed_pnl("1000PEPEUSDT", 5000))

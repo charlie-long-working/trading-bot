@@ -207,6 +207,18 @@ class OKXSwap:
             body["algoClOrdId"] = re.sub(r"[^A-Za-z0-9]", "", client_id)[:32]
         return self._req("POST", "/api/v5/trade/order-algo", body=body)[0]
 
+    def closed_pnl(self, symbol: str, since_ms: int) -> Optional[dict]:
+        """Realized PnL (after fees and funding) of positions on this coin closed since `since_ms`.
+        None until OKX lists the close in positions-history (it can lag a few seconds)."""
+        inst, mult, _ = self._info(symbol)
+        rows = [r for r in self._req("GET", "/api/v5/account/positions-history", {"instType": "SWAP", "instId": inst})
+                if int(r.get("uTime") or 0) >= since_ms]
+        if not rows:
+            return None
+        last = max(rows, key=lambda r: int(r.get("uTime") or 0))
+        return {"pnl": sum(float(r.get("realizedPnl") or 0) for r in rows),
+                "exit": float(last.get("closeAvgPx") or 0) * mult or None}
+
     def _pending(self, inst: Optional[str] = None) -> List[dict]:
         return self._req("GET", "/api/v5/trade/orders-algo-pending", {"ordType": "conditional", "instId": inst})
 

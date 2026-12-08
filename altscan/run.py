@@ -170,6 +170,9 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
         if store.get("last_daily") is not None or force_daily:  # skip on the very first run
             deliver(format_daily(store.signals_df(), cfg, since=now - timedelta(hours=24), shadow_kinds=shadow),
                     send, dry_run)
+            rep = executor.daily_report(now) if executor is not None else None
+            if rep:
+                deliver([h(rep)], send, dry_run)
         store.set("last_daily", today)
 
     return {"coins": len(t), "hot": n_hot, "shadow": n_shadow, "fade": n_fade, "tracked": n_upd,

@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS trades (
     signal_id INTEGER, mode TEXT NOT NULL, symbol TEXT NOT NULL, kind TEXT, side INTEGER NOT NULL,
     qty REAL NOT NULL, entry REAL NOT NULL, tp REAL, sl REAL, notional REAL, risk_usdt REAL,
     opened TEXT NOT NULL, hold_h INTEGER, status TEXT NOT NULL DEFAULT 'open',   -- open | closed | error
-    closed TEXT, exit_reason TEXT, note TEXT
+    closed TEXT, exit_reason TEXT, note TEXT,
+    pnl REAL, exit_px REAL, settled INTEGER NOT NULL DEFAULT 0   -- settled: PnL reported to Telegram
 );
 """
 
@@ -79,6 +80,12 @@ class Executor:
         venue = getattr(client, "venue", "binance")
         self.mode = ("demo" if client.demo else "live") if venue == "binance" else f"{venue}-{'demo' if client.demo else 'live'}"
         store.db.executescript(TRADES_SCHEMA)
+        cols = {r[1] for r in store.db.execute("PRAGMA table_info(trades)")}
+        for col, typ in (("pnl", "REAL"), ("exit_px", "REAL"), ("settled", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:                                   # DBs created before PnL reporting
+                store.db.execute(f"ALTER TABLE trades ADD COLUMN {col} {typ}")
+                if col == "settled":
+                    store.db.execute("UPDATE trades SET settled=1 WHERE status!='open'")
         store.db.commit()
 
     # ------------------------------------------------------------------ helpers
@@ -195,7 +202,6 @@ class Executor:
             if p is None or (p["amt"] > 0) != (t["side"] > 0):
                 self._close_row(t["id"], now, "tp/sl")
                 self._cancel(sym)
-                out.append(f"🏁 {sym}: lệnh đã đóng trên sàn (TP/SL)")
                 continue
             if now - pd.Timestamp(t["opened"]) >= pd.Timedelta(hours=int(t["hold_h"] or 72)):
                 try:
@@ -203,7 +209,6 @@ class Executor:
                                   client_id=f"as{t['signal_id']}t")
                     self._cancel(sym)
                     self._close_row(t["id"], now, "time")
-                    out.append(f"⏱ {sym}: hết {t['hold_h']}h, đã đóng lệnh (PnL chưa thực hiện {p['upnl']:+.2f} USDT)")
                 except BinanceUMError as e:
                     out.append(f"⚠️ {sym}: đóng lệnh hết giờ lỗi {e.msg}")
         # TP/SL left behind on coins with no position
@@ -213,7 +218,84 @@ class Executor:
                     self._cancel(o["symbol"])
         except BinanceUMError as e:
             log.warning("open algo orders: %s", e)
+        return out + self.settle(now)
+
+    # ------------------------------------------------------------------ PnL
+    SETTLE_WAIT = pd.Timedelta(hours=2)   # give up waiting for the exchange's PnL record after this
+
+    def settle(self, now: pd.Timestamp) -> List[str]:
+        """One Telegram line per closed trade, with realized PnL (fees + funding) once the exchange books it."""
+        out: List[str] = []
+        rows = self.store.db.execute("SELECT * FROM trades WHERE status='closed' AND settled=0 AND mode=? ORDER BY id",
+                                     (self.mode,)).fetchall()
+        for t in map(dict, rows):
+            res = None
+            if hasattr(self.c, "closed_pnl"):
+                try:
+                    res = self.c.closed_pnl(t["symbol"], int(pd.Timestamp(t["opened"]).timestamp() * 1000))
+                except BinanceUMError as e:
+                    log.warning("closed pnl %s: %s", t["symbol"], e)
+                if res is None and now - pd.Timestamp(t["closed"]) < self.SETTLE_WAIT:
+                    continue                                      # not booked yet: retry next cycle
+            pnl = None if res is None else res["pnl"]
+            self.store.db.execute("UPDATE trades SET pnl=?, exit_px=?, settled=1 WHERE id=?",
+                                  (pnl, None if res is None else res.get("exit"), t["id"]))
+            self.store.db.commit()
+            out.append(self._close_line(t, pnl, None if res is None else res.get("exit")))
         return out
+
+    def _close_line(self, t: dict, pnl: Optional[float], exit_px: Optional[float]) -> str:
+        side = "LONG" if t["side"] > 0 else "SHORT"
+        if t["exit_reason"] == "time":
+            why = f"hết {t['hold_h']}h"
+        elif pnl is None:
+            why = "đóng trên sàn (TP/SL)"
+        else:
+            why = "chốt lời" if pnl >= 0 else "cắt lỗ"
+        if pnl is None:
+            return f"🏁 {t['symbol']} {side}: {why} · PnL: xem trên sàn"
+        r = f" ({pnl / t['risk_usdt']:+.1f}R)" if t.get("risk_usdt") else ""
+        px = f" · {t['entry']:g} → {exit_px:g}" if exit_px else ""
+        total, n = self.store.db.execute("SELECT COALESCE(SUM(pnl),0), COUNT(pnl) FROM trades WHERE mode=?",
+                                         (self.mode,)).fetchone()
+        return (f"{'🟢' if pnl >= 0 else '🔴'} {t['symbol']} {side} {why}: {pnl:+.2f} USDT{r}{px}"
+                f" · lũy kế {total:+.2f} USDT / {n} lệnh")
+
+    def daily_report(self, now: pd.Timestamp, hours: int = 24) -> Optional[str]:
+        """Plain-text PnL summary (None when the bot has never traded in this mode)."""
+        db = self.store.db
+        if db.execute("SELECT COUNT(*) FROM trades WHERE mode=?", (self.mode,)).fetchone()[0] == 0:
+            return None
+        since = _iso(now - pd.Timedelta(hours=hours))
+        day = [dict(r) for r in db.execute("SELECT * FROM trades WHERE mode=? AND status='closed' AND closed>=?",
+                                            (self.mode, since))]
+        got = [t["pnl"] for t in day if t["pnl"] is not None]
+        wins = sum(1 for x in got if x > 0)
+        lines = [f"📊 PnL bot ({self.mode}) {hours}h qua"]
+        if day:
+            lines.append(f"Đã đóng: {len(day)} lệnh · thắng {wins}/{len(got)} · {sum(got):+.2f} USDT"
+                         + (f" (thiếu PnL {len(day) - len(got)} lệnh)" if len(got) < len(day) else ""))
+            best = sorted((t for t in day if t["pnl"] is not None), key=lambda t: t["pnl"])
+            if best:
+                lines.append(f"Tốt nhất {best[-1]['symbol']} {best[-1]['pnl']:+.2f} · tệ nhất {best[0]['symbol']} {best[0]['pnl']:+.2f}")
+        else:
+            lines.append("Đã đóng: 0 lệnh")
+        try:
+            pos = self.c.positions()
+            opened = [t for t in self.open_trades() if t["symbol"] in pos]
+            if opened:
+                upnl = sum(pos[t["symbol"]]["upnl"] for t in opened)
+                lines.append(f"Đang mở: {len(opened)} lệnh ({', '.join(t['symbol'] for t in opened)}) · chưa chốt {upnl:+.2f} USDT")
+            else:
+                lines.append("Đang mở: 0 lệnh")
+            lines.append(f"Vốn: {self.c.equity_usdt():,.2f} USDT")
+        except BinanceUMError as e:
+            lines.append(f"⚠️ không đọc được tài khoản: {e.msg}")
+        total, n, w = db.execute("SELECT COALESCE(SUM(pnl),0), COUNT(pnl), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=?",
+                                 (self.mode,)).fetchone()
+        if n:
+            lines.append(f"Lũy kế: {n} lệnh · thắng {w / n:.0%} · {total:+.2f} USDT")
+        return "\n".join(lines)
 
     def _cancel(self, symbol: str) -> None:
         try:
