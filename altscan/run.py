@@ -236,6 +236,7 @@ def main(argv=None) -> int:
     ap.add_argument("--symbols", help="comma list to restrict the universe (debug)")
     ap.add_argument("--db", default=str(DATA_DIR / "altscan.db"))
     ap.add_argument("--stats", action="store_true", help="print alert counts and outcomes from the DB, then exit")
+    ap.add_argument("--no-chat", action="store_true", help="don't answer coin checks sent to the Telegram bot")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
 
@@ -251,6 +252,9 @@ def main(argv=None) -> int:
     executor = Executor(um, store) if um is not None else None
     if executor:
         log.info("auto-trading ON (%s)", executor.mode)
+    if not (a.dry_run or a.once or a.no_chat):
+        from altscan import chatcmd
+        chatcmd.start(Path(a.db))
     syms = [s.strip().upper() for s in a.symbols.split(",")] if a.symbols else None
     fails, last_err = 0, ""
     try:
