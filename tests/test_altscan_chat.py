@@ -70,6 +70,26 @@ class LoopTests(unittest.TestCase):
         self.assertIsNone(lp.handle({"message": {"chat": {"id": 42}, "text": "chào bot", "date": now}}))
         self.assertEqual(sent, [])
 
+    def test_poll_once_sends_long_poll_timeout(self):
+        lp, sent = self._loop()
+        calls = []
+
+        class R:
+            def __init__(self, res): self.res = res
+            def json(self): return {"ok": True, "result": self.res}
+
+        class S:
+            def post(self, url, json, timeout):
+                calls.append((url.rsplit("/", 1)[-1], json, timeout))
+                return R([{"update_id": 5, "message": {"chat": {"id": 42}, "text": "/help", "date": time.time()}}])
+        lp.s = S()
+        self.assertEqual(lp.poll_once(timeout=30), 1)
+        self.assertEqual(calls[0][0], "getUpdates")
+        self.assertEqual(calls[0][1]["timeout"], 30)
+        self.assertEqual(calls[0][2], 40)
+        self.assertEqual(lp.offset, 6)
+        self.assertEqual(len(sent), 1)
+
     def test_help(self):
         lp, sent = self._loop()
         out = lp.handle({"message": {"chat": {"id": 42}, "text": "/help", "date": time.time()}})

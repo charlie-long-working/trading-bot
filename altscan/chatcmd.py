@@ -279,8 +279,8 @@ class ChatLoop:
         self.offset: Optional[int] = None
         self._send = send or self._tg_send
 
-    def _api(self, method: str, timeout: float = 15, **params):
-        r = self.s.post(f"https://api.telegram.org/bot{self.token}/{method}", json=params, timeout=timeout)
+    def _api(self, method: str, http_timeout: float = 15, **params):
+        r = self.s.post(f"https://api.telegram.org/bot{self.token}/{method}", json=params, timeout=http_timeout)
         j = r.json()
         if not j.get("ok"):
             raise RuntimeError(f"{method}: {j.get('error_code')} {j.get('description', '')[:120]}")
@@ -317,7 +317,7 @@ class ChatLoop:
         params = {"timeout": timeout, "allowed_updates": ["message", "channel_post"]}
         if self.offset is not None:
             params["offset"] = self.offset
-        ups = self._api("getUpdates", timeout=timeout + 10, **params)
+        ups = self._api("getUpdates", http_timeout=timeout + 10, **params)
         for u in ups:
             self.offset = int(u["update_id"]) + 1
             try:
