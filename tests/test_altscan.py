@@ -521,11 +521,17 @@ class ScreenerTests(unittest.TestCase):
         self.assertEqual((lv.side, lv.hold_h), (1, CFG.horizon_h))
         self.assertAlmostEqual(lv.tp, 1.2)
         self.assertAlmostEqual(lv.sl, 0.9)
-        s = levels(t.loc["AUSDT"], "R", CFG)                                    # ATR 0.05 → SL +0.10, TP −0.20
+        from dataclasses import replace
+        atr_cfg = replace(CFG, fade_sl_atr=2.0, fade_tp_atr=4.0)
+        s = levels(t.loc["AUSDT"], "R", atr_cfg)                               # ATR 0.05 → SL +0.10, TP −0.20
         self.assertEqual(s.side, -1)
-        self.assertAlmostEqual(s.sl, 1.0 + CFG.fade_sl_atr * 0.05)
-        self.assertAlmostEqual(s.tp, 1.0 - CFG.fade_tp_atr * 0.05)
-        self.assertAlmostEqual(s.rr, CFG.fade_tp_atr / CFG.fade_sl_atr)
+        self.assertAlmostEqual(s.sl, 1.0 + 2.0 * 0.05)
+        self.assertAlmostEqual(s.tp, 1.0 - 4.0 * 0.05)
+        self.assertAlmostEqual(s.rr, 2.0)
+        p = levels(t.loc["AUSDT"], "R", CFG)                                    # default: fixed % (TP −15 / SL +10)
+        self.assertAlmostEqual(p.sl, 1.0 * (1 + CFG.fade_sl_pct / 100))
+        self.assertAlmostEqual(p.tp, 1.0 * (1 - CFG.fade_tp_pct / 100))
+        self.assertEqual((p.hold_h, CFG.fade_tp_pct, CFG.fade_sl_pct), (48, 15.0, 10.0))
         f = levels(t.loc["BUSDT"], "R", CFG)                                    # no ATR → % levels
         self.assertAlmostEqual(f.sl, 2.0 * (1 + CFG.fade_sl_pct / 100))
         self.assertAlmostEqual(f.tp, 2.0 * (1 - CFG.fade_tp_pct / 100))

@@ -7,7 +7,7 @@
 - **Screener gốc (OI/mcap ≥ 0.6 & OI ≥ $5M & vol 24h ≥ $50M) quá chặt**: trung vị 1 coin/giờ qua lọc, HOT kèm lọc này chỉ ra 8 lệnh trong 6 tháng (−6%/lệnh). OI/mcap ≥ 0.6 riêng: ~5 coin/giờ.
 - **Lọc thanh khoản không cứu được long**: vol ≥ $50M còn tệ hơn (coin to ít khi chạy +20%). OI ≥ $5M, vol ≥ $10M chỉ bớt lỗ.
 - **Long**: HOT hiện tại ≈ −0.9%/lệnh (CI90 âm). Tốt nhất là giữ HOT khi OI/mcap ≥ 0.2 *hoặc* top trader TK ≤ 1: +0.56%/lệnh, 5/7 tháng dương, nhưng CI90 vẫn chứa 0 và đổi ngưỡng 0.15/0.25 là về ~0 → lợi thế yếu, mong manh.
-- **Short R + L/S tài khoản ≥ 2 là phát hiện chắc nhất**: lợi nhuận tăng đều theo ngưỡng L/S (1.5 → 2 → 2.5), dương cả ngoài mẫu lẫn trong mẫu, 7/7 tháng, vẫn dương khi vào lệnh trễ 1h. Live dùng L/S ≥ 2 & OI ≥ $2M, TP 4 ATR / SL 2 ATR (4h) / 48h.
+- **Short R + L/S tài khoản ≥ 2 là phát hiện chắc nhất**: lợi nhuận tăng đều theo ngưỡng L/S (1.5 → 2 → 2.5), dương cả ngoài mẫu lẫn trong mẫu, 7/7 tháng, vẫn dương khi vào lệnh trễ 1h. Live dùng L/S ≥ 2 & OI ≥ $2M. Thoát lệnh từ 09/12/2026: **TP −15% / SL +10% / 48h** (trước đó TP 4 ATR / SL 2 ATR 4h). Backtest 2021–26 trên 242 lệnh R live: TP15/SL10 48h +1.29%/lệnh (+0.13R, CI90 +0.21…+2.31, thắng 55%) vs ATR 4/2 +0.21%/lệnh (+0.06R, CI90 −0.71…+0.99); 2025–26 chỉ +0.2…+0.8%/lệnh. Long HOT TP15/SL10 tệ hơn TP20/SL10 (−0.77 vs −0.58%/lệnh) → long giữ TP20.
 - Biến động 1h/24h (giá, vol, OI) gần như trùng với điều kiện HOT sẵn có nên không thêm gì.
 - Hạn chế: vốn hoá dựng từ cung lưu hành *hôm nay*; chỉ 6 tháng, chủ yếu thị trường alt yếu; nhiều biến thể được thử trên cùng dữ liệu nên con số thật có thể thấp hơn. Theo dõi live trước khi tăng vốn.
 

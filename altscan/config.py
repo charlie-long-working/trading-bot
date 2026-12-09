@@ -52,10 +52,12 @@ class Config:
     fade_alt7d_max: float = 0.0               # market filter: median 7d % change of main tier below this
     fade_ls_min: Optional[float] = 2.0        # all-accounts long/short ratio ≥ this (crowd long)
     fade_min_oi_usd: float = 2e6
-    fade_tp_atr: float = 4.0                  # target = entry − 4 × ATR(4h)
-    fade_sl_atr: Optional[float] = 2.0        # stop = entry + 2 × ATR(4h); None → % levels below
-    fade_tp_pct: float = 12.0                 # fallback when ATR is missing
-    fade_sl_pct: float = 6.0
+    # Exits from 2026-12-09: fixed TP −15% / SL +10% / 48h. 2021–26 on live R (242 trades):
+    # +1.29%/trade, +0.13R, CI90 +0.21…+2.31 vs ATR 4/2 +0.21%, +0.06R (CI spans 0). Set fade_sl_atr=2.0 to go back.
+    fade_tp_atr: float = 4.0                  # ATR mode only: target = entry − 4 × ATR(4h)
+    fade_sl_atr: Optional[float] = None       # ATR mode: stop = entry + k × ATR(4h); None → % levels below
+    fade_tp_pct: float = 15.0
+    fade_sl_pct: float = 10.0
     fade_hold_h: int = 48
     # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2
     # OR top-trader account L/S ≤ 1 → ~4/day, +0.56%/trade, 5/7 months > 0, CI90 −0.2…+1.4% (weak edge).
