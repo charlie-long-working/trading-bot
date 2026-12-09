@@ -64,6 +64,16 @@ class Config:
     long_oi_mcap_min: Optional[float] = 0.2
     long_top_acc_max: Optional[float] = 1.0
     mcap_refresh_h: float = 6.0
+    # Bốn mùa BTC (altscan/seasons.py, docs/ALTSCAN_SEASONS.md). Mùa = BTC vs SMA200 và SMA50 vs SMA200, nến ngày.
+    # "block": tín hiệu ngược mùa không gửi, lưu shadow "SL" (long) / "SR" (short) để tracker so sánh;
+    # "tag": gửi hết, chỉ gắn nhãn mùa; "off": không tính mùa.
+    # 2021–26 (~4.000 HOT long TP20/SL10): Xuân −1.67%/lệnh, Hạ −0.79, Thu −0.14, Đông −0.26 → long chỉ để ở Thu/Đông.
+    # short R: Hạ +0.45 (dương cả 21–24 và 25–26), Đông −0.21, Thu −0.93, Xuân −0.03 → short chỉ ở Hạ/Đông.
+    season_filter: str = "block"
+    season_long_allow: tuple = ("Thu", "Đông")
+    season_short_allow: tuple = ("Hạ", "Đông")
+    season_long_if_neg_funding: bool = True   # funding alt trung vị < 0 (short đông) → cho long mọi mùa
+    season_alert_change: bool = True          # gửi tin khi mùa (50/200) đổi
     kline15_limit: int = 499                  # 15m bars (~5.2 days), weight 2
     oi15_limit: int = 12                      # 15m OI points (3h)
     cooldown_h: float = 6.0

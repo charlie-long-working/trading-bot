@@ -20,6 +20,9 @@ $SSH "$HOST" 'command -v rsync >/dev/null || (apt-get update -qq && DEBIAN_FRONT
 rsync -az --delete --exclude '__pycache__' --exclude 'reports/' \
   --rsync-path="mkdir -p /opt/altscan && rsync" \
   altscan data_loaders botdown notify exchange tests deploy "$HOST:/opt/altscan/"
+# OKX instrument list (altscan.seasons momentum universe); read-only for the service
+rsync -az --rsync-path="mkdir -p /opt/altscan/data/altscan && rsync" \
+  data/altscan/okx_instruments.json "$HOST:/opt/altscan/data/altscan/"
 
 if [ "${2:-}" = "--env" ]; then
   grep -E '^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|ALTSCAN_TELEGRAM_CHAT_ID)=' .env \

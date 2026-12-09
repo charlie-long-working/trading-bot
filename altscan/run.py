@@ -31,6 +31,7 @@ from altscan.alerts import (format_daily, format_digest, format_fade, format_hot
                             stop_level)
 from altscan.config import CFG, DATA_DIR, Config
 from altscan.scan import UniverseCache, print_table, run_scan
+from altscan.seasons import SeasonCache, allowed, format_season, season_tag
 from altscan.screener import McapCache, add_mcap, add_positioning, fade_mask, levels, long_gate
 from altscan.score import fast_mask, hot_kind
 from altscan.store import Store, stats
@@ -52,6 +53,7 @@ def _send_fn(dry_run: bool):
 
 
 _MCAP = McapCache()
+_SEASON = SeasonCache()
 
 
 def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCache, dry_run: bool,
@@ -78,6 +80,17 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     # F = 15m trigger, R = short fade (when fade_mode == "shadow"), L = long HOT rejected by the screener gate
     shadow = tuple(k for k, mode in (("F", cfg.fast_mode), ("R", cfg.fade_mode),
                                      ("L", "shadow" if cfg.long_gate else "off")) if mode == "shadow")
+    # ---------------------------------------------------------------- four seasons (daily, BTC SMA50/200)
+    season = _SEASON.get(client, t, now, store) if cfg.season_filter != "off" else None
+    long_ok, short_ok = allowed(season, 1, cfg), allowed(season, -1, cfg)
+    if cfg.season_filter == "block":
+        shadow = shadow + ("SL", "SR")
+    if season is not None and cfg.season_alert_change:
+        prev = store.get("season_last")
+        if prev != season.season:
+            if prev is not None:   # first run only records the season
+                deliver([format_season(season, cfg, title=f"Đổi mùa {prev} → {season.season}")], send, dry_run)
+            store.set("season_last", season.season)
     kinds = hot_kind(t, replace(cfg, hot_fast=None) if "F" in shadow else cfg)
     long_hot = hot_kind(t, replace(cfg, hot_fast=None)) != ""
     reg = market_regime(t)
@@ -92,14 +105,21 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     blocks, ids, to_trade = [], [], []
     real_kinds = tuple(k for k in ("B", "X", "A", "C", "F", "R") if k not in shadow)
     track = stats(store.signals_df().pipe(lambda d: d[d["kind"].isin(real_kinds)] if len(d) else d))
+    n_season_blk = 0
     for sym, r in cand.iterrows():
+        if not long_ok:   # ngược mùa → shadow "SL" (tracked, not sent, not traded)
+            last = store.last_alert(sym, kinds=("SL",))
+            if last is None or now - last >= timedelta(hours=cfg.cooldown_h):
+                _add(store, now, sym, r, "SL", levels(r, r["kind"], cfg), extra_tag=f"shadow mùa {season.season}")
+                n_season_blk += 1
+            continue
         last = store.last_alert(sym, exclude=shadow)
         if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
             continue
         lv = levels(r, r["kind"], cfg)
         ids.append(_add(store, now, sym, r, r["kind"], lv))
         to_trade.append((ids[-1], sym, r["kind"], lv, _f(r.get("qv24")) or 0.0))
-        blocks.append(format_hot(sym, r, r["kind"], btc_note, lv=lv))
+        blocks.append(format_hot(sym, r, r["kind"], btc_note, lv=lv, season=season_tag(season, 1)))
     for sym, r in rejected.iterrows():
         last = store.last_alert(sym, kinds=("L",))
         if last is None or now - last >= timedelta(hours=cfg.cooldown_h):
@@ -107,6 +127,12 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     # "R" short: long-HOT coin + weak alt market + crowd long (account L/S) → alert (or shadow)
     n_fade = 0
     for sym, r in t[fade.to_numpy()].iterrows():
+        if not short_ok:  # ngược mùa → shadow "SR"
+            last = store.last_alert(sym, kinds=("SR",))
+            if last is None or now - last >= timedelta(hours=cfg.cooldown_h):
+                _add(store, now, sym, r, "SR", levels(r, "R", cfg), extra_tag=f"shadow mùa {season.season}")
+                n_season_blk += 1
+            continue
         last = store.last_alert(sym, kinds=("R",))
         if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
             continue
@@ -116,7 +142,7 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
         if cfg.fade_mode == "alert":
             ids.append(sid)
             to_trade.append((sid, sym, "R", lv, _f(r.get("qv24")) or 0.0))
-            blocks.append(format_fade(sym, r, lv, reg["alt7d"], btc_note))
+            blocks.append(format_fade(sym, r, lv, reg["alt7d"], btc_note, season=season_tag(season, -1)))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
         if ok and not dry_run:
@@ -143,8 +169,9 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
                 oi_chg_4h=_f(r["oi_chg_4h"]), oi_chg_24h=_f(r["oi_chg_24h"]), funding=_f(r["funding"]),
                 tags=", ".join(x for x in (r["tags"], "shadow") if x), sectors=r["sectors"], sent=0)
             n_shadow += 1
-    log.info("HOT %d sent (%d long candidates, %d rejected by gate), 15m shadow %d, short R %d (alt7d %.1f%%)",
-             n_hot, len(cand), len(rejected), n_shadow, n_fade, reg["alt7d"])
+    log.info("HOT %d sent (%d long candidates, %d rejected by gate), 15m shadow %d, short R %d (alt7d %.1f%%), "
+             "season %s blocked %d", n_hot, len(cand), len(rejected), n_shadow, n_fade, reg["alt7d"],
+             season.season if season else "-", n_season_blk)
 
     # ---------------------------------------------------------------- outcomes
     n_upd = update_all(store, res.klines, cfg, fetch=lambda s: client.klines(s, "1h", 100), now=now)
@@ -170,12 +197,17 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
         if store.get("last_daily") is not None or force_daily:  # skip on the very first run
             deliver(format_daily(store.signals_df(), cfg, since=now - timedelta(hours=24), shadow_kinds=shadow),
                     send, dry_run)
+            if season is not None:
+                deliver([format_season(season, cfg)], send, dry_run)
             rep = executor.daily_report(now) if executor is not None else None
             if rep:
                 deliver([h(rep)], send, dry_run)
         store.set("last_daily", today)
 
+    if season is not None:
+        store.set("season_msg", format_season(season, cfg))
     return {"coins": len(t), "hot": n_hot, "shadow": n_shadow, "fade": n_fade, "tracked": n_upd,
+            "season": season.season if season else None, "season_blocked": n_season_blk,
             "seconds": res.seconds}
 
 

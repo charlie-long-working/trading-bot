@@ -170,6 +170,8 @@ KIND_LABEL = {
     "F": "Breakout nến 15m",
     "R": "SHORT: coin vừa bơm, đám đông long, alt yếu",
     "L": "Long HOT bị bộ lọc loại",
+    "SL": "Long HOT ngược mùa (bị chặn)",
+    "SR": "Short R ngược mùa (bị chặn)",
     "B": "Breakout có volume",
     "X": "Điểm tổng cao",
     "A": "Gom hàng sớm",

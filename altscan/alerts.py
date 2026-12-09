@@ -74,7 +74,8 @@ def screener_line(r: pd.Series) -> str:
     return " · ".join(parts)
 
 
-def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[str] = None) -> str:
+def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[str] = None,
+                season: str = "") -> str:
     lines = [
         f"{KIND_ICON['R']} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL['R'])}",
         trade_line(lv),
@@ -82,6 +83,7 @@ def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[
         f"Funding {pct(r['funding'] * 100, 3)} · RSI 4h {r['rsi_4h']:.0f}",
         screener_line(r),
         f"<i>{h(lv.how)} · backtest 6 tháng ≈ +1%/lệnh sau phí, 7/7 tháng dương</i>",
+        h(season),
     ]
     if r.get("tags"):
         lines.append(f"⚠️ {h(r['tags'])}")
@@ -92,7 +94,7 @@ def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[
 
 
 def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = None,
-               track: Optional[Dict[str, float]] = None, lv=None) -> str:
+               track: Optional[Dict[str, float]] = None, lv=None, season: str = "") -> str:
     stop = stop_level(r)
     lines = [
         f"{KIND_ICON.get(kind, '🔥')} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL.get(kind, kind))} · "
@@ -121,6 +123,8 @@ def format_hot(symbol: str, r: pd.Series, kind: str, btc_note: Optional[str] = N
         extra.append(f"⚠️ {h(r['tags'])}")
     if btc_note:
         extra.append(f"⚠️ {h(btc_note)}")
+    if season:
+        extra.append(h(season))
     lines += extra
     lines.append(tv_link(symbol))
     return "\n".join(lines)

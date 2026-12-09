@@ -36,7 +36,9 @@ SHORT_WORDS = {"s", "short", "sell", "ban", "bán"}
 LONG_WORDS = {"l", "long", "buy", "mua"}
 HELP = ("🔎 <b>Tra coin</b>: nhắn tên coin, kèm entry nếu đang có lệnh.\n"
         "<code>APE</code> · <code>APE 0.0456</code> (long) · <code>APE 0.0456 short</code>\n"
-        "Bot trả giá, dòng tiền (OI, funding, L/S), mốc TP/SL tham khảo và nên giữ / chốt / cắt.")
+        "Bot trả giá, dòng tiền (OI, funding, L/S), mốc TP/SL tham khảo và nên giữ / chốt / cắt.\n"
+        "🌱☀️🍂❄️ <code>mùa</code> (hoặc /mua): mùa BTC hiện tại, nên làm gì, bộ lọc long/short.")
+SEASON_RE = re.compile(r"^/?(mùa|mua|season|seasons)\b", re.I)
 
 
 # --------------------------------------------------------------------------- parsing
@@ -255,6 +257,18 @@ def reply(c: BinanceFutures, smap: SymbolMap, q: Query, last_signal: Optional[di
 
 # --------------------------------------------------------------------------- Telegram loop
 
+def _season_msg(db_path: Path) -> Optional[str]:
+    """Latest season brief written by the scanner loop (meta key season_msg)."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        r = con.execute("SELECT value FROM meta WHERE key='season_msg'").fetchone()
+        con.close()
+        return r[0] if r else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _last_signal(db_path: Path, sym: str) -> Optional[dict]:
     import sqlite3
     try:
@@ -300,6 +314,8 @@ class ChatLoop:
             return None
         if re.match(r"^/(help|start)\b", text.strip(), re.I):
             out = HELP
+        elif SEASON_RE.match(text.strip()):
+            out = _season_msg(self.db_path) or "Chưa có dữ liệu mùa — đợi vòng quét kế tiếp (≤ 15 phút)."
         else:
             q = parse(text)
             if q is None:

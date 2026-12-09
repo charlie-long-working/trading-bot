@@ -20,7 +20,7 @@ log = logging.getLogger("altscan")
 
 def kind_params(kind: str, cfg) -> tuple:
     """(side, win %, loss %, horizon h) used to score a signal kind."""
-    if kind == "R":
+    if kind in ("R", "SR"):
         return -1, cfg.fade_tp_pct, cfg.fade_sl_pct, cfg.fade_hold_h
     return 1, cfg.win_pct, cfg.loss_pct, cfg.horizon_h
 
