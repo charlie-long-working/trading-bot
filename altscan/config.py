@@ -43,22 +43,34 @@ class Config:
     hot_fast: Optional[float] = 85.0          # score F
     fast_ctx_x: Optional[float] = 50.0        # 1h X ≥ this …
     fast_ctx_c: Optional[float] = 60.0        # … or 1h C ≥ this
-    # "R" fade: short a long-HOT coin when the alt market is weak (median 7d return of the main tier < 0).
-    # 6-month research (2026-06 → 11): +0.56%/trade out-of-sample, CI90 +0.28…+0.85%, every month > 0,
-    # but slightly negative 2026-11-07 → 12-06 → shadow until the live tracker confirms it.
-    # 2026-12-07 filter study (docs/ALTSCAN_FILTERS.md, 6 months): R AND account L/S ≥ 2 AND OI ≥ $2M →
-    # ~2/day, +1.2%/trade (CI90 +0.5…+2.0%) with TP 4 ATR / SL 2 ATR / 48h, positive 7/7 months, in and out of sample.
+    # Short D (kind "D", from 2026-12-10, user choice). Replaces short R. A long-HOT coin is shorted when
+    #   (alt market weak: median 7d of the main tier < fade_alt7d_max OR USDT.D proxy 30d change > fade_usdtd_30d_min)
+    #   AND all-accounts L/S ≥ fade_ls_min (crowd long) AND OI ≥ fade_min_oi_usd.
+    # Exits TP −18% / SL +10% / 72h. Backtest 2021-03 → 2026-12 (docs/ALTSCAN_STRATEGY_DL.md, ~150 trades/yr):
+    # +1.5%/trade, win 54%, $2,000 at 25% equity/trade → ×17 in 6 years, DD −30%; last 12 months only +0.3%/trade.
     fade_mode: str = "alert"                  # "shadow" | "alert" | "off"
-    fade_alt7d_max: float = 0.0               # market filter: median 7d % change of main tier below this
-    fade_ls_min: Optional[float] = 2.0        # all-accounts long/short ratio ≥ this (crowd long)
+    fade_alt7d_max: float = 0.0
+    fade_usdtd_30d_min: Optional[float] = 0.0  # None = alt7d only (USDT.D proxy: altscan/macro.py)
+    fade_ls_min: Optional[float] = 1.5
     fade_min_oi_usd: float = 2e6
-    # Exits from 2026-12-09: fixed TP −15% / SL +10% / 48h. 2021–26 on live R (242 trades):
-    # +1.29%/trade, +0.13R, CI90 +0.21…+2.31 vs ATR 4/2 +0.21%, +0.06R (CI spans 0). Set fade_sl_atr=2.0 to go back.
     fade_tp_atr: float = 4.0                  # ATR mode only: target = entry − 4 × ATR(4h)
     fade_sl_atr: Optional[float] = None       # ATR mode: stop = entry + k × ATR(4h); None → % levels below
-    fade_tp_pct: float = 15.0
+    fade_tp_pct: float = 18.0
     fade_sl_pct: float = 10.0
-    fade_hold_h: int = 48
+    fade_hold_h: int = 72
+    # Long ép short (kind "Q", from 2026-12-10): long-HOT coin AND alt market strong (alt7d > sq_alt7d_min)
+    # AND BTC daily close > SMA50 AND all-accounts L/S ≤ sq_ls_max (crowd short) AND OI ≥ sq_min_oi_usd.
+    # TP +40% / SL −10% / 72h. Backtest 2021-26: 101 trades (~17/yr), win 47%, +7%/trade, avg win +25%.
+    sq_mode: str = "alert"                    # "alert" | "shadow" | "off"
+    sq_alt7d_min: float = 0.0
+    sq_ls_max: float = 0.8
+    sq_min_oi_usd: float = 2e6
+    sq_btc_sma50: bool = True
+    sq_tp_pct: float = 40.0
+    sq_sl_pct: float = 10.0
+    sq_hold_h: int = 72
+    # long HOT (B/X) stays an alert only: 2021-26 negative in nearly every regime → never auto-traded
+    trade_long_hot: bool = False
     # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2
     # OR top-trader account L/S ≤ 1 → ~4/day, +0.56%/trade, 5/7 months > 0, CI90 −0.2…+1.4% (weak edge).
     # Rejected HOT are stored as shadow kind "L" so the live tracker keeps comparing both.

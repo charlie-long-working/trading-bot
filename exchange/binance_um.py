@@ -126,12 +126,18 @@ class BinanceUM:
     def set_leverage(self, symbol: str, lev: int) -> None:
         self._req("POST", "/fapi/v1/leverage", {"symbol": symbol, "leverage": int(lev)})
 
-    def set_isolated(self, symbol: str) -> None:
+    def _margin_type(self, symbol: str, kind: str) -> None:
         try:
-            self._req("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": "ISOLATED"})
+            self._req("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": kind})
         except BinanceUMError as e:
             if e.code != -4046:                    # "No need to change margin type."
                 raise
+
+    def set_isolated(self, symbol: str) -> None:
+        self._margin_type(symbol, "ISOLATED")
+
+    def set_cross(self, symbol: str) -> None:
+        self._margin_type(symbol, "CROSSED")
 
     # ------------------------------------------------------------------ orders
     def market(self, symbol: str, side: str, qty: float, reduce_only: bool = False,

@@ -528,10 +528,10 @@ class ScreenerTests(unittest.TestCase):
         self.assertAlmostEqual(s.sl, 1.0 + 2.0 * 0.05)
         self.assertAlmostEqual(s.tp, 1.0 - 4.0 * 0.05)
         self.assertAlmostEqual(s.rr, 2.0)
-        p = levels(t.loc["AUSDT"], "R", CFG)                                    # default: fixed % (TP −15 / SL +10)
+        p = levels(t.loc["AUSDT"], "R", CFG)                                    # default: fixed % (TP −18 / SL +10)
         self.assertAlmostEqual(p.sl, 1.0 * (1 + CFG.fade_sl_pct / 100))
         self.assertAlmostEqual(p.tp, 1.0 * (1 - CFG.fade_tp_pct / 100))
-        self.assertEqual((p.hold_h, CFG.fade_tp_pct, CFG.fade_sl_pct), (48, 15.0, 10.0))
+        self.assertEqual((p.hold_h, CFG.fade_tp_pct, CFG.fade_sl_pct), (72, 18.0, 10.0))
         f = levels(t.loc["BUSDT"], "R", CFG)                                    # no ATR → % levels
         self.assertAlmostEqual(f.sl, 2.0 * (1 + CFG.fade_sl_pct / 100))
         self.assertAlmostEqual(f.tp, 2.0 * (1 - CFG.fade_tp_pct / 100))

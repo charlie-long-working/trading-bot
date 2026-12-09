@@ -13,7 +13,7 @@ from altscan.store import stats
 from botdown.swing_common import h, now_vn
 
 FOOTER = "<i>Chỉ là bộ lọc để tự xem chart — không phải lời khuyên đầu tư.</i>"
-KIND_ICON = {"B": "🔥", "F": "⏱", "R": "🔻", "X": "🚀", "A": "🟡", "C": "💪"}
+KIND_ICON = {"B": "🔥", "F": "⏱", "R": "🔻", "D": "🔻", "Q": "🟢", "X": "🚀", "A": "🟡", "C": "💪"}
 
 
 def _nan(x) -> bool:
@@ -74,15 +74,30 @@ def screener_line(r: pd.Series) -> str:
     return " · ".join(parts)
 
 
+NOTE = {
+    "R": "backtest 6 tháng ≈ +1%/lệnh sau phí, 7/7 tháng dương",
+    "D": "backtest 2021–26 ≈ +1.5%/lệnh, thắng 54% (12 tháng qua chỉ +0.3%/lệnh)",
+    "Q": "backtest 2021–26 ≈ +7%/lệnh, thắng 47%, ~17 lệnh/năm",
+}
+
+
 def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[str] = None,
-                season: str = "") -> str:
+                season: str = "", kind: str = "R", usdtd_30d: Optional[float] = None,
+                btc_sma50: Optional[float] = None) -> str:
+    """Short R/D and long Q alerts (trade setups with fixed TP/SL)."""
+    mkt = f"alt trung vị 7d {pct(alt7d)}"
+    if usdtd_30d is not None:
+        mkt += f" · USDT.D 30d {pct(usdtd_30d)}"
+    if btc_sma50 is not None:
+        mkt += f" · BTC so TB50 {pct(btc_sma50)}"
     lines = [
-        f"{KIND_ICON['R']} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL['R'])}",
+        f"{KIND_ICON.get(kind, '🔻')} <b>{h(short_name(symbol))}</b> · {h(KIND_LABEL.get(kind, kind))}",
         trade_line(lv),
-        f"Giá 24h {pct(r['chg_24h'])} · 7d {pct(r['chg_168h'])} · alt trung vị 7d {pct(alt7d)} · "
+        f"Giá 24h {pct(r['chg_24h'])} · 7d {pct(r['chg_168h'])} · "
         f"Funding {pct(r['funding'] * 100, 3)} · RSI 4h {r['rsi_4h']:.0f}",
+        mkt,
         screener_line(r),
-        f"<i>{h(lv.how)} · backtest 6 tháng ≈ +1%/lệnh sau phí, 7/7 tháng dương</i>",
+        f"<i>{h(lv.how)} · {h(NOTE.get(kind, ''))}</i>",
         h(season),
     ]
     if r.get("tags"):
@@ -136,7 +151,7 @@ def hot_header(n: int, track: Optional[Dict[str, float]] = None) -> str:
         head += (f"\n<i>Live đến nay: {track['n']} tín hiệu, đạt +20% trước −10%: {track['win']:.0f}%, "
                  f"dính −10% trước: {track['loss']:.0f}%</i>")
     else:
-        head += ("\n<i>Backtest 6 tháng: long có lọc ≈ +0.5%/lệnh (chưa chắc chắn), short R ≈ +1%/lệnh. "
+        head += ("\n<i>Bot chỉ tự vào short D và long ép short; long HOT chỉ để xem (backtest lỗ). "
                  "Tự xem chart trước khi vào lệnh.</i>")
     return head
 

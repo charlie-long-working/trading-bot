@@ -169,6 +169,8 @@ def _hot_kind(df: pd.DataFrame, cfg) -> pd.Series:
 KIND_LABEL = {
     "F": "Breakout nến 15m",
     "R": "SHORT: coin vừa bơm, đám đông long, alt yếu",
+    "D": "SHORT D: coin vừa bơm, đám đông long, alt yếu hoặc USDT.D tăng",
+    "Q": "LONG ép short: alt mạnh, BTC trên TB50, đám đông short",
     "L": "Long HOT bị bộ lọc loại",
     "SL": "Long HOT ngược mùa (bị chặn)",
     "SR": "Short R ngược mùa (bị chặn)",

@@ -3,8 +3,10 @@ Screener-style gates on HOT candidates + the trade levels shown in every alert.
 Backtest and threshold choice: `python -m altscan.filter_study` → docs/ALTSCAN_FILTERS.md.
 
   long  = HOT (score.hot_kind) AND (OI/market cap ≥ long_oi_mcap_min OR top-trader account L/S ≤ long_top_acc_max)
-  short = "R": HOT while the alt market is weak (median 7d < fade_alt7d_max) AND account L/S ≥ fade_ls_min
-          AND OI ≥ fade_min_oi_usd  — the crowd is long a coin that just pumped into a weak market.
+  short D = HOT while the alt market is weak (median 7d < fade_alt7d_max OR USDT.D 30d > fade_usdtd_30d_min)
+          AND account L/S ≥ fade_ls_min AND OI ≥ fade_min_oi_usd — the crowd is long a coin that just pumped.
+  long Q  = HOT while the alt market is strong (median 7d > sq_alt7d_min) AND BTC > SMA50 (daily)
+          AND account L/S ≤ sq_ls_max AND OI ≥ sq_min_oi_usd — the crowd is short a coin that breaks out.
 
 Data: OI $ from openInterestHist (sumOpenInterestValue), market cap = CoinGecko circulating supply × price
 (McapCache, refreshed every few hours, fail-soft), long/short ratios from Binance /futures/data (1h,
@@ -85,15 +87,30 @@ def long_gate(t: pd.DataFrame, cfg) -> pd.Series:
     return ok
 
 
-def fade_mask(t: pd.DataFrame, long_hot: pd.Series, alt7d: float, cfg) -> pd.Series:
-    """Short "R" candidates among long-HOT rows (long_hot: bool Series over t)."""
-    if cfg.fade_mode == "off" or not (alt7d < cfg.fade_alt7d_max):
+def fade_mask(t: pd.DataFrame, long_hot: pd.Series, alt7d: float, cfg,
+              usdtd_30d: Optional[float] = None) -> pd.Series:
+    """Short "D" candidates among long-HOT rows (long_hot: bool Series over t)."""
+    weak = alt7d < cfg.fade_alt7d_max or (
+        cfg.fade_usdtd_30d_min is not None and usdtd_30d is not None and usdtd_30d > cfg.fade_usdtd_30d_min)
+    if cfg.fade_mode == "off" or not weak:
         return pd.Series(False, index=t.index)
     m = long_hot.reindex(t.index).fillna(False).astype(bool)
     if cfg.fade_ls_min is not None:
         m &= t["ls_acc"].fillna(0) >= cfg.fade_ls_min if "ls_acc" in t else False
     if cfg.fade_min_oi_usd and "oi_usd" in t:
         m &= t["oi_usd"].fillna(0) >= cfg.fade_min_oi_usd
+    return m
+
+
+def squeeze_mask(t: pd.DataFrame, long_hot: pd.Series, alt7d: float, btc_up: Optional[bool], cfg) -> pd.Series:
+    """Long "Q" candidates among long-HOT rows: strong alts, BTC above SMA50, crowd short, enough OI."""
+    if cfg.sq_mode == "off" or not (alt7d > cfg.sq_alt7d_min) or (cfg.sq_btc_sma50 and not btc_up) \
+            or "ls_acc" not in t:
+        return pd.Series(False, index=t.index)
+    m = long_hot.reindex(t.index).fillna(False).astype(bool)
+    m &= t["ls_acc"].fillna(np.inf) <= cfg.sq_ls_max
+    if cfg.sq_min_oi_usd and "oi_usd" in t:
+        m &= t["oi_usd"].fillna(0) >= cfg.sq_min_oi_usd
     return m
 
 
@@ -122,7 +139,10 @@ class Levels:
 def levels(r: pd.Series, kind: str, cfg) -> Levels:
     """TP/SL for an alert, same rules as the backtest (filter_study) and the live tracker."""
     px = float(r["close"])
-    if kind == "R":
+    if kind == "Q":
+        return Levels(1, px, px * (1 + cfg.sq_tp_pct / 100), px * (1 - cfg.sq_sl_pct / 100), cfg.sq_hold_h,
+                      f"TP +{cfg.sq_tp_pct:g}% / SL −{cfg.sq_sl_pct:g}%")
+    if kind in ("R", "D"):
         atr = r.get("atr_4h")
         if cfg.fade_sl_atr and atr is not None and not (isinstance(atr, float) and math.isnan(atr)) and atr > 0:
             sl_d = min(cfg.fade_sl_atr * atr / px, 0.25)

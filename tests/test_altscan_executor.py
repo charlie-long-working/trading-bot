@@ -10,6 +10,9 @@ from urllib.parse import parse_qs, urlparse
 import pandas as pd
 
 from altscan.executor import Executor, TradeCfg
+
+TC1 = TradeCfg(risk_pct=1.0, max_positions=3, daily_loss_pct=3.0, notional_pct=None, fixed_notional_usdt=None,
+               margin_mode="isolated")   # numbers below were worked out at 1% risk; the live default is checked separately
 from altscan.screener import Levels
 from altscan.store import Store
 from exchange.binance_um import BinanceUM, BinanceUMError, _fmt, round_price
@@ -86,7 +89,7 @@ class ExecutorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_size_risk_volume_and_slots(self):
-        ex = Executor(FakeUM(), self.store)
+        ex = Executor(FakeUM(), self.store, TC1)
         self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.10, 1e9, 0), 100.0)      # 1% / 10% SL
         self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.02, 1e9, 0), 500.0)      # 1% / 2% SL
         self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.005, 1e9, 0), 1000 * 5 / 3)  # equity × lev / slots
@@ -95,7 +98,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_long_entry_places_market_then_sl_tp_anchored_to_fill(self):
         um = FakeUM(fill=1.02)
-        ex = Executor(um, self.store)
+        ex = Executor(um, self.store, TC1)
         msg = ex.open(7, "AUSDT", "B", lv_long(1.0), 1e9, NOW)
         self.assertIn("LONG", msg)
         m = [c for c in um.calls if c[0] == "market"][0]
@@ -112,7 +115,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_short_entry_sides(self):
         um = FakeUM()
-        ex = Executor(um, self.store)
+        ex = Executor(um, self.store, TC1)
         ex.open(8, "BUSDT", "R", lv_short(1.0), 1e9, NOW)
         self.assertEqual([c for c in um.calls if c[0] == "market"][0][2], "SELL")
         sl = next(a for a in um.algo if a["kind"] == "SL")
@@ -123,7 +126,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_failed_stop_closes_position_immediately(self):
         um = FakeUM(fail_sl=True)
-        ex = Executor(um, self.store)
+        ex = Executor(um, self.store, TC1)
         msg = ex.open(9, "CUSDT", "B", lv_long(), 1e9, NOW)
         self.assertIn("đóng lệnh ngay", msg)
         self.assertEqual(um.pos, {})
@@ -131,16 +134,21 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(ex.open_trades(), [])
 
     def test_guards(self):
-        self.assertIn("Hedge", Executor(FakeUM(hedge=True), self.store).open(1, "AUSDT", "B", lv_long(), 1e9, NOW))
+        self.assertIn("Hedge", Executor(FakeUM(hedge=True), self.store, TC1).open(1, "AUSDT", "B", lv_long(), 1e9, NOW))
         um = FakeUM()
         um.pos = {s: {"amt": 1, "entry": 1, "upnl": 0, "mark": 1} for s in ("XUSDT", "YUSDT", "ZUSDT")}
-        self.assertIn("đủ 3", Executor(um, self.store).open(2, "AUSDT", "B", lv_long(), 1e9, NOW))
+        ex = Executor(um, self.store, TC1)
+        self.assertIn("✅", ex.open(2, "AUSDT", "B", lv_long(), 1e9, NOW))       # manual positions don't count
+        for i, sym in enumerate(("BUSDT", "CUSDT"), 10):
+            ex.open(i, sym, "D", lv_short(), 1e9, NOW)
+        self.assertEqual(len(ex.open_trades()), 3)
+        self.assertIn("bot đã đủ 3", ex.open(20, "DUSDT", "Q", lv_long(), 1e9, NOW))
         um.pos = {"AUSDT": {"amt": 1, "entry": 1, "upnl": 0, "mark": 1}}
-        self.assertIn("đã có vị thế", Executor(um, self.store).open(3, "AUSDT", "B", lv_long(), 1e9, NOW))
+        self.assertIn("đã có vị thế", Executor(um, self.store, TC1).open(3, "AUSDT", "B", lv_long(), 1e9, NOW))
 
     def test_daily_loss_stops_new_entries(self):
         um = FakeUM(equity=1000)
-        ex = Executor(um, self.store)
+        ex = Executor(um, self.store, TC1)
         ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
         um.pos.clear()
         um.eq = 960                                                               # −4% on the VN day
@@ -148,7 +156,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_manage_closed_by_exchange_and_time_exit(self):
         um = FakeUM()
-        ex = Executor(um, self.store, TradeCfg())
+        ex = Executor(um, self.store, TC1)
         ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
         ex.open(2, "BUSDT", "R", lv_short(), 1e9, NOW)
         um.pos.pop("AUSDT")                                                       # TP/SL hit on the exchange
@@ -175,7 +183,7 @@ class PnLTests(unittest.TestCase):
         um = FakeUM()
         um.booked = {}
         um.closed_pnl = lambda sym, since: um.booked.get(sym)
-        ex = Executor(um, self.store, TradeCfg())
+        ex = Executor(um, self.store, TC1)
         ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
         um.pos.pop("AUSDT")                                                       # TP hit on the exchange
         self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=15)), [])          # not booked yet → wait
@@ -185,14 +193,14 @@ class PnLTests(unittest.TestCase):
         self.assertIn("AUSDT LONG chốt lời: +20.00 USDT (+2.0R)", lines[0])
         self.assertIn("1 → 1.2", lines[0])
         self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=45)), [])          # reported once
-        rep = ex.daily_report(NOW + pd.Timedelta(hours=1))
-        self.assertIn("thắng 1/1 · +20.00 USDT", rep)
-        self.assertIn("Lũy kế: 1 lệnh · thắng 100% · +20.00 USDT", rep)
+        rep = ex.daily_report(NOW + pd.Timedelta(days=1))                         # report of the previous VN day
+        self.assertIn("đóng 1 · thắng 1 / thua 0 · <b>+20.00 USDT</b>", rep)
+        self.assertIn("Lũy kế 1 lệnh · thắng 100% · <b>+20.00 USDT</b>", rep)
 
     def test_loss_and_give_up_after_wait(self):
         um = FakeUM()
         um.closed_pnl = lambda sym, since: None
-        ex = Executor(um, self.store, TradeCfg())
+        ex = Executor(um, self.store, TC1)
         ex.open(1, "BUSDT", "R", lv_short(), 1e9, NOW)
         um.pos.pop("BUSDT")
         self.assertEqual(ex.manage(NOW + pd.Timedelta(minutes=15)), [])
@@ -206,13 +214,14 @@ class PnLTests(unittest.TestCase):
 
     def test_daily_report_none_without_trades_and_shows_open(self):
         um = FakeUM()
-        ex = Executor(um, self.store, TradeCfg())
+        ex = Executor(um, self.store, TC1)
         self.assertIsNone(ex.daily_report(NOW))
         ex.open(1, "AUSDT", "B", lv_long(), 1e9, NOW)
         um.pos["AUSDT"]["upnl"] = -3.0
-        rep = ex.daily_report(NOW + pd.Timedelta(hours=1))
-        self.assertIn("Đang mở: 1 lệnh (AUSDT) · chưa chốt -3.00 USDT", rep)
-        self.assertIn("Vốn: 1,000.00 USDT", rep)
+        rep = ex.daily_report(NOW + pd.Timedelta(days=1))
+        self.assertIn("Đang mở 1: A · chưa chốt -3.00 USDT", rep)
+        self.assertIn("Vốn hiện tại <b>1,000.00</b> USDT", rep)
+        self.assertIn("Vào 1 lệnh", rep)
 
     def test_old_trades_table_is_migrated(self):
         self.store.db.executescript("""CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER,
@@ -374,3 +383,72 @@ class OKXTests(unittest.TestCase):
         self.assertAlmostEqual(r["exit"], 0.0121)
         self.assertIn("instId=PEPE-USDT-SWAP", next(x for x in sent if "positions-history" in x["url"])["url"])
         self.assertIsNone(c.closed_pnl("1000PEPEUSDT", 5000))
+
+
+class TradeCfgDefaultsTest(unittest.TestCase):
+    def test_live_defaults(self):
+        tc = TradeCfg()
+        self.assertEqual((tc.risk_pct, tc.max_positions, tc.max_leverage, tc.daily_loss_pct), (2.0, 6, 5, 10.0))
+        self.assertEqual((tc.notional_pct, tc.fixed_notional_usdt, tc.margin_mode), (25.0, None, "cross"))
+
+
+class CrossFake(FakeUM):
+    def set_cross(self, s):
+        self.calls.append(("cross", s))
+
+
+class FixedSizeCrossTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "t.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_25pct_of_equity_regardless_of_stop_and_capped_by_volume(self):
+        ex = Executor(FakeUM(), self.store, TradeCfg())
+        self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.10, 1e9, 0), 250.0)
+        self.assertAlmostEqual(ex.size(2000, 2000, 1.0, 0.02, 1e9, 0), 500.0)          # compounding
+        self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.10, 400_000, 0), 200.0)   # 0.05% of $400k volume
+
+    def test_fixed_500_when_pct_off(self):
+        ex = Executor(FakeUM(), self.store, TradeCfg(notional_pct=None, fixed_notional_usdt=500.0))
+        self.assertAlmostEqual(ex.size(1000, 1000, 1.0, 0.02, 1e9, 0), 500.0)
+        self.assertAlmostEqual(ex.size(500, 500, 1.0, 0.10, 1e9, 0), 500 * 5 / 6)   # equity × lev / 6 slots
+
+    def test_cross_margin_on_binance_like_client(self):
+        um = CrossFake()
+        Executor(um, self.store, TradeCfg()).open(1, "AUSDT", "B", lv_long(1.0), 1e9, NOW)
+        self.assertIn(("cross", "AUSDT"), um.calls)
+        self.assertNotIn(("isolated", "AUSDT"), um.calls)
+        self.assertEqual([c for c in um.calls if c[0] == "market"][0][3], 250.0)
+
+    def test_client_without_cross_stays_isolated(self):
+        um = FakeUM()
+        Executor(um, self.store, TradeCfg()).open(1, "AUSDT", "B", lv_long(1.0), 1e9, NOW)
+        self.assertIn(("isolated", "AUSDT"), um.calls)
+
+    def test_binance_set_cross_request_and_no_change_is_ok(self):
+        seen = []
+
+        class Resp:
+            def __init__(self, code):
+                self.status_code = 200 if code is None else 400
+                self.code = code
+
+            def json(self):
+                return {} if self.code is None else {"code": self.code, "msg": "No need to change margin type."}
+
+        class Sess:
+            codes = [None, -4046]
+
+            def request(self, method, url, headers=None, timeout=None):
+                seen.append((method, url))
+                return Resp(self.codes.pop(0))
+
+        c = BinanceUM("k", "s", demo=True, session=Sess())
+        c.set_cross("AUSDT")
+        c.set_cross("AUSDT")                       # -4046 swallowed
+        q = parse_qs(urlparse(seen[0][1]).query)
+        self.assertEqual((seen[0][0], q["marginType"], q["symbol"]), ("POST", ["CROSSED"], ["AUSDT"]))

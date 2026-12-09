@@ -37,8 +37,13 @@ LONG_WORDS = {"l", "long", "buy", "mua"}
 HELP = ("🔎 <b>Tra coin</b>: nhắn tên coin, kèm entry nếu đang có lệnh.\n"
         "<code>APE</code> · <code>APE 0.0456</code> (long) · <code>APE 0.0456 short</code>\n"
         "Bot trả giá, dòng tiền (OI, funding, L/S), mốc TP/SL tham khảo và nên giữ / chốt / cắt.\n"
-        "🌱☀️🍂❄️ <code>mùa</code> (hoặc /mua): mùa BTC hiện tại, nên làm gì, bộ lọc long/short.")
+        "🌱☀️🍂❄️ <code>mùa</code> (hoặc /mua): mùa BTC hiện tại, nên làm gì, bộ lọc long/short.\n"
+        "💼 <b>Bot giao dịch</b>: /taikhoan vốn, vị thế, trạng thái · /baocao hôm nay (/baocao homqua) · "
+        "/lenh [n] lịch sử vào/ra · /thang · /thua · /danhgia có nên chạy tiếp · /dung tạm dừng · /chaytiep chạy lại\n"
+        "🧭 /chienluoc: luật vào lệnh và thị trường đang cho short D / long ép short hay chưa")
 SEASON_RE = re.compile(r"^/?(mùa|mua|season|seasons)\b", re.I)
+ACCOUNT_RE = re.compile(r"^/(taikhoan|tk|account|baocao|report|lenh|lichsu|history|thang|win|thua|loss|danhgia|review|"
+                        r"dung|pause|chaytiep|resume|chienluoc|strategy)(?:@\w+)?\b\s*(.*)$", re.I)
 
 
 # --------------------------------------------------------------------------- parsing
@@ -292,6 +297,7 @@ class ChatLoop:
         self.smap = SymbolMap(self.c)
         self.offset: Optional[int] = None
         self._send = send or self._tg_send
+        self.trade_client = None            # exchange client for /taikhoan etc. (lazy, from ALTSCAN_TRADE)
 
     def _api(self, method: str, http_timeout: float = 15, **params):
         r = self.s.post(f"https://api.telegram.org/bot{self.token}/{method}", json=params, timeout=http_timeout)
@@ -316,6 +322,13 @@ class ChatLoop:
             out = HELP
         elif SEASON_RE.match(text.strip()):
             out = _season_msg(self.db_path) or "Chưa có dữ liệu mùa — đợi vòng quét kế tiếp (≤ 15 phút)."
+        elif ACCOUNT_RE.match(text.strip()):
+            m2 = ACCOUNT_RE.match(text.strip())
+            try:
+                out = self.account_cmd(m2.group(1).lower(), m2.group(2).strip())
+            except Exception as e:  # noqa: BLE001
+                log.exception("account command failed")
+                out = f"Lỗi lệnh tài khoản: {h(str(e)[:150])}"
         else:
             q = parse(text)
             if q is None:
@@ -328,6 +341,56 @@ class ChatLoop:
                 out = f"Lỗi khi tra {h(q.base)}: {h(str(e)[:150])}"
         self._send(chat, out)
         return out
+
+    def account_cmd(self, cmd: str, arg: str, now=None) -> str:
+        """Bot-account commands (altscan.account). Needs ALTSCAN_TRADE on for the exchange view."""
+        import sqlite3
+
+        import pandas as pd
+
+        from altscan import account as A
+        from altscan.executor import TradeCfg, from_env
+        now = now or pd.Timestamp.now(tz="UTC")
+        if cmd in ("chienluoc", "strategy"):
+            db = sqlite3.connect(self.db_path, timeout=15)
+            try:
+                return A.fmt_strategy(db)
+            finally:
+                db.close()
+        if self.trade_client is None:
+            self.trade_client = from_env()
+        c = self.trade_client
+        if c is None:
+            return "Bot giao dịch đang tắt (ALTSCAN_TRADE=off)."
+        mode = ("demo" if c.demo else "live") if getattr(c, "venue", "binance") == "binance" else \
+            f"{c.venue}-{'demo' if c.demo else 'live'}"
+        db = sqlite3.connect(self.db_path, timeout=15)
+        try:
+            if cmd in ("taikhoan", "tk", "account"):
+                return A.fmt_account(c, db, mode, now, TradeCfg())
+            if cmd in ("baocao", "report"):
+                day = A.vn_day(now - pd.Timedelta(days=1)) if arg.lower() in ("homqua", "hôm qua", "qua", "y") else None
+                return A.fmt_report(c, db, mode, now, day)
+            if cmd in ("lenh", "lichsu", "history"):
+                n = int(arg) if arg.isdigit() else 10
+                return A.fmt_trades(A.trades(db, mode), min(n, 40))
+            if cmd in ("thang", "win"):
+                return A.fmt_trades(A.trades(db, mode), 15, "win")
+            if cmd in ("thua", "loss"):
+                return A.fmt_trades(A.trades(db, mode), 15, "loss")
+            if cmd in ("danhgia", "review"):
+                return A.fmt_review(c, db, mode, now, TradeCfg())
+            if cmd in ("dung", "pause"):
+                A.pause(db, "user tạm dừng qua Telegram")
+                return "⏸ Đã tạm dừng vào lệnh mới. Lệnh đang mở vẫn giữ TP/SL trên sàn. /chaytiep để chạy lại."
+            if cmd in ("chaytiep", "resume"):
+                was = A.paused(db)
+                A.resume(db, now)
+                return ("▶️ Bot chạy lại từ vòng quét kế tiếp (≤ 15 phút); chuỗi ngày thua tính lại từ hôm nay."
+                        if was else "Bot đang chạy, không cần /chaytiep.")
+            return HELP
+        finally:
+            db.close()
 
     def poll_once(self, timeout: int = 50) -> int:
         params = {"timeout": timeout, "allowed_updates": ["message", "channel_post"]}

@@ -7,8 +7,9 @@ Auto-trading of altscan alerts on Binance USD-M futures (off by default).
     ALTSCAN_TRADE=okx-live  OKX_API_KEY=…      OKX_API_SECRET=…      OKX_PASSPHRASE=…
 Signals always come from Binance data; on OKX only coins listed there are traded (others: alert only).
 
-Per alert (long kinds that passed the screener gate, short "R"):
-  size     notional = equity × risk_pct / SL distance           (lose ≈ risk_pct of equity at the stop)
+Per alert (short "D" and long "Q" from 2026-12-10; long HOT B/X only when Config.trade_long_hot):
+  size     notional = equity × notional_pct % (user choice 2026-12-10: 25%, compounding), else
+           fixed_notional_usdt when set, else equity × risk_pct / SL distance
            capped by max_vol_frac × 24h quote volume (thin coins get smaller orders), by equity × max_leverage
            / max_positions, and by available margin; skipped below the exchange min notional.
   entry    MARKET order, then SL (STOP_MARKET) and TP (TAKE_PROFIT_MARKET) as close-position algo orders on the
@@ -16,8 +17,11 @@ Per alert (long kinds that passed the screener gate, short "R"):
            position is closed at market straight away.
   exits    TP/SL on the exchange; time exit at hold_h by a reduce-only MARKET; leftover TP/SL of a closed
            position are cancelled each cycle.
-Guards: one-way mode only, max_positions, no second position on the same coin, no new entries after
-daily_loss_pct equity drawdown in the VN day, isolated margin, leverage max_leverage.
+Guards: one-way mode only, max_positions (bot trades only; manual positions don't count), no second position
+on the same coin, no new entries after
+daily_loss_pct equity drawdown in the VN day, margin_mode cross (Binance; OKX stays isolated) or isolated,
+leverage max_leverage. 2021-26 replay of short D + long Q at 25% equity, max 6, day stop 10% from $2,000:
+×87, DD −31%; last 12 months +60% (DD −31%), see docs/ALTSCAN_STRATEGY_DL.md.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from altscan import account
 from altscan.screener import Levels
 from altscan.store import Store, _iso
 from exchange.binance_um import BinanceUM, BinanceUMError, round_price
@@ -50,12 +55,15 @@ CREATE TABLE IF NOT EXISTS trades (
 
 @dataclass(frozen=True)
 class TradeCfg:
-    risk_pct: float = 1.0            # % equity lost if the SL is hit
-    max_positions: int = 3
+    risk_pct: float = 2.0            # % equity lost at the SL (only when notional_pct and fixed_notional_usdt are None)
+    max_positions: int = 6            # open BOT trades (2026-12-10, user choice; manual positions not counted)
     max_leverage: int = 5
     max_vol_frac: float = 0.0005     # notional ≤ this × 24h quote volume
-    daily_loss_pct: float = 3.0      # no new entries after this equity drawdown in the VN day
+    daily_loss_pct: float = 10.0     # no new entries after this equity drawdown in the VN day (10% from 2026-12-09, user choice; was 3%)
     min_notional_usdt: float = 6.0
+    notional_pct: Optional[float] = 25.0           # % of equity per trade (2026-12-10, user choice: compounding)
+    fixed_notional_usdt: Optional[float] = None    # $ per trade when notional_pct is None ($500 on 2026-12-09)
+    margin_mode: str = "cross"       # "cross" | "isolated" (cross from 2026-12-09, user choice; Binance only)
 
 
 def from_env() -> Optional[BinanceUM]:
@@ -108,7 +116,10 @@ class Executor:
         """Notional in USDT (0 = skip)."""
         if sl_dist <= 0 or equity <= 0:
             return 0.0
-        notional = equity * self.tc.risk_pct / 100 / sl_dist
+        if self.tc.notional_pct:
+            notional = equity * self.tc.notional_pct / 100
+        else:
+            notional = self.tc.fixed_notional_usdt or equity * self.tc.risk_pct / 100 / sl_dist
         caps = [equity * self.tc.max_leverage / self.tc.max_positions,
                 available * self.tc.max_leverage * 0.9]
         if qv24 and not math.isnan(qv24):
@@ -119,6 +130,9 @@ class Executor:
     # ------------------------------------------------------------------ entry
     def open(self, signal_id: int, symbol: str, kind: str, lv: Levels, qv24: float, now: pd.Timestamp) -> str:
         """Place one trade. Returns a short Vietnamese status line for Telegram/log."""
+        why = account.paused(self.store.db)
+        if why:
+            return f"⏸ {symbol}: bot đang tạm dừng ({why}), chỉ báo tin · /chaytiep để chạy lại"
         try:
             if hasattr(self.c, "supports") and not self.c.supports(symbol):
                 return f"⏭ {symbol}: không có trên {getattr(self.c, 'venue', 'sàn').upper()}, chỉ báo tin"
@@ -127,9 +141,9 @@ class Executor:
             pos = self.c.positions()
             if symbol in pos:
                 return f"⏭ {symbol}: đã có vị thế"
-            n_open = len(pos)
+            n_open = len(self.open_trades())          # bot trades only
             if n_open >= self.tc.max_positions:
-                return f"⏭ {symbol}: đủ {self.tc.max_positions} lệnh mở"
+                return f"⏭ {symbol}: bot đã đủ {self.tc.max_positions} lệnh mở"
             equity, avail = self.c.equity_usdt(), self.c.available_usdt()
             if not self._day_guard(equity, now):
                 return f"⏸ {symbol}: đã lỗ ≥ {self.tc.daily_loss_pct:g}% trong ngày, tạm dừng vào lệnh"
@@ -142,7 +156,10 @@ class Executor:
             if notional <= 0 or qty < f["min_qty"] or qty * lv.entry < max(f["min_notional"], self.tc.min_notional_usdt):
                 return f"⏭ {symbol}: khối lượng quá nhỏ (vốn/thanh khoản)"
             lev = max(1, min(self.tc.max_leverage, math.ceil(notional / max(avail, 1e-9) * 1.1)))
-            self.c.set_isolated(symbol)
+            if self.tc.margin_mode == "cross" and hasattr(self.c, "set_cross"):
+                self.c.set_cross(symbol)
+            else:
+                self.c.set_isolated(symbol)
             self.c.set_leverage(symbol, lev)
             side, close_side = ("BUY", "SELL") if lv.side > 0 else ("SELL", "BUY")
             cid = f"as{signal_id}"
@@ -184,15 +201,21 @@ class Executor:
             "INSERT INTO trades(signal_id, mode, symbol, kind, side, qty, entry, tp, sl, notional, risk_usdt, opened,"
             " hold_h, status, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (signal_id, self.mode, symbol, kind, lv.side, qty, entry, tp, sl, notional,
-             equity * self.tc.risk_pct / 100, _iso(now), lv.hold_h, status, note))
+             notional * abs(sl / entry - 1) if sl and entry else equity * self.tc.risk_pct / 100,
+             _iso(now), lv.hold_h, status, note))
         self.store.db.commit()
 
     # ------------------------------------------------------------------ every cycle
     def manage(self, now: pd.Timestamp) -> List[str]:
         """Time exits, mark trades closed by TP/SL, cancel leftover TP/SL. Returns Telegram lines."""
         out: List[str] = []
+        msg = account.check_pause(self.store.db, self.mode, now)
+        if msg:
+            log.warning("auto-trading paused: %s", msg)
+            out.append(msg)
         try:
             pos = self.c.positions()
+            self._day_guard(self.c.equity_usdt(), now)     # record the VN day's starting equity for reports
         except BinanceUMError as e:
             log.error("positions: %s", e)
             return out
@@ -261,41 +284,12 @@ class Executor:
         return (f"{'🟢' if pnl >= 0 else '🔴'} {t['symbol']} {side} {why}: {pnl:+.2f} USDT{r}{px}"
                 f" · lũy kế {total:+.2f} USDT / {n} lệnh")
 
-    def daily_report(self, now: pd.Timestamp, hours: int = 24) -> Optional[str]:
-        """Plain-text PnL summary (None when the bot has never traded in this mode)."""
-        db = self.store.db
-        if db.execute("SELECT COUNT(*) FROM trades WHERE mode=?", (self.mode,)).fetchone()[0] == 0:
+    def daily_report(self, now: pd.Timestamp) -> Optional[str]:
+        """HTML report of the previous VN day (None when the bot has never traded in this mode)."""
+        if self.store.db.execute("SELECT COUNT(*) FROM trades WHERE mode=?", (self.mode,)).fetchone()[0] == 0:
             return None
-        since = _iso(now - pd.Timedelta(hours=hours))
-        day = [dict(r) for r in db.execute("SELECT * FROM trades WHERE mode=? AND status='closed' AND closed>=?",
-                                            (self.mode, since))]
-        got = [t["pnl"] for t in day if t["pnl"] is not None]
-        wins = sum(1 for x in got if x > 0)
-        lines = [f"📊 PnL bot ({self.mode}) {hours}h qua"]
-        if day:
-            lines.append(f"Đã đóng: {len(day)} lệnh · thắng {wins}/{len(got)} · {sum(got):+.2f} USDT"
-                         + (f" (thiếu PnL {len(day) - len(got)} lệnh)" if len(got) < len(day) else ""))
-            best = sorted((t for t in day if t["pnl"] is not None), key=lambda t: t["pnl"])
-            if best:
-                lines.append(f"Tốt nhất {best[-1]['symbol']} {best[-1]['pnl']:+.2f} · tệ nhất {best[0]['symbol']} {best[0]['pnl']:+.2f}")
-        else:
-            lines.append("Đã đóng: 0 lệnh")
-        try:
-            pos = self.c.positions()
-            opened = [t for t in self.open_trades() if t["symbol"] in pos]
-            if opened:
-                upnl = sum(pos[t["symbol"]]["upnl"] for t in opened)
-                lines.append(f"Đang mở: {len(opened)} lệnh ({', '.join(t['symbol'] for t in opened)}) · chưa chốt {upnl:+.2f} USDT")
-            else:
-                lines.append("Đang mở: 0 lệnh")
-            lines.append(f"Vốn: {self.c.equity_usdt():,.2f} USDT")
-        except BinanceUMError as e:
-            lines.append(f"⚠️ không đọc được tài khoản: {e.msg}")
-        total, n, w = db.execute("SELECT COALESCE(SUM(pnl),0), COUNT(pnl), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=?",
-                                 (self.mode,)).fetchone()
-        if n:
-            lines.append(f"Lũy kế: {n} lệnh · thắng {w / n:.0%} · {total:+.2f} USDT")
-        return "\n".join(lines)
+        return account.fmt_report(self.c, self.store.db, self.mode, now,
+                                  day=account.vn_day(pd.Timestamp(now) - pd.Timedelta(days=1)))
 
     def _cancel(self, symbol: str) -> None:
         try:
