@@ -1,0 +1,35 @@
+# Swing 1D/1W BTC/ETH (botdown/run_swing_signals.py) on the altscan VPS — moved from the Mac launchd
+# job com.cursor.swing-crypto. Triggered by swing-crypto.timer (07:10 VN). Installed by setup_vps.sh.
+# Extra args in /etc/default/swing-crypto: SWING_ARGS="--dry-run" to test without sending.
+# Logs: journalctl -u swing-crypto
+
+[Unit]
+Description=Swing 1D/1W BTC/ETH signals -> Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=altscan
+WorkingDirectory=/opt/altscan
+Environment=PYTHONPATH=/opt/altscan
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Ho_Chi_Minh
+EnvironmentFile=-/etc/default/swing-crypto
+ExecStart=/opt/altscan/.venv/bin/python -W ignore -m botdown.run_swing_signals --heartbeat $SWING_ARGS
+TimeoutStartSec=900
+MemoryMax=600M
+# sandbox: writes only under data/ (swing dedupe, OI and USDT.D caches)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/altscan/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

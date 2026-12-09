@@ -1,0 +1,106 @@
+"""Thresholds and knobs for the altcoin scanner. Values calibrated by `python -m altscan.calibrate`."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Optional
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("ALTSCAN_DATA_DIR", ROOT / "data" / "altscan"))
+
+
+@dataclass(frozen=True)
+class Config:
+    # universe
+    top_n: int = 300
+    min_quote_vol: float = 2e6          # USDT, 24h
+    min_age_days: int = 14
+    # "small" tier: every other COIN perp (below min_quote_vol or beyond top_n). Own thresholds,
+    # no 15m data (keeps openInterestHist under Binance's 1000 req / 5 min per IP).
+    small_tier: bool = True
+    small_min_quote_vol: float = 0.0
+    small_hot_breakout: Optional[float] = None    # set by calibrate (None = digest only)
+    small_hot_combo: Optional[float] = None
+    # data
+    kline_limit: int = 499              # 1h bars (~20.8 days), weight 2
+    oi_limit: int = 72                  # 1h OI points
+    workers: int = 8
+    # instant alert thresholds (None = digest only). Calibrated 2026-11-07→12-06, see
+    # docs/ALTSCAN_CALIBRATION.md: B≥85 (24h move <30%) or X≥70 → ~8/day, win 31% vs 7.7% base.
+    # A (accumulation) showed no edge on its own in that window → digest only.
+    hot_breakout: Optional[float] = 85.0      # score B
+    hot_breakout_max_chg24: float = 30.0      # skip breakouts already up this much in 24h
+    hot_combo: Optional[float] = 70.0         # composite X
+    hot_accum: Optional[float] = None         # score A
+    hot_rs: Optional[float] = None            # score C
+    btc_dump_4h_pct: float = -3.0             # tag only (too few samples to filter on)
+    # 15m trigger (score F), evaluated right after each 15m close; context = last closed 1h bar
+    # calibrate_fast (2026-11-06→12-06): F≥85 & (X1h≥50|C1h≥60) → ~8/day, win 25% but loss 51%,
+    # EV ≈ 0 vs +1.4% for the 1h rule → "shadow": logged + tracked + shown in digest, not alerted.
+    fast_mode: str = "shadow"                 # "shadow" | "alert"
+    hot_fast: Optional[float] = 85.0          # score F
+    fast_ctx_x: Optional[float] = 50.0        # 1h X ≥ this …
+    fast_ctx_c: Optional[float] = 60.0        # … or 1h C ≥ this
+    # "R" fade: short a long-HOT coin when the alt market is weak (median 7d return of the main tier < 0).
+    # 6-month research (2026-06 → 11): +0.56%/trade out-of-sample, CI90 +0.28…+0.85%, every month > 0,
+    # but slightly negative 2026-11-07 → 12-06 → shadow until the live tracker confirms it.
+    # 2026-12-07 filter study (docs/ALTSCAN_FILTERS.md, 6 months): R AND account L/S ≥ 2 AND OI ≥ $2M →
+    # ~2/day, +1.2%/trade (CI90 +0.5…+2.0%) with TP 4 ATR / SL 2 ATR / 48h, positive 7/7 months, in and out of sample.
+    fade_mode: str = "alert"                  # "shadow" | "alert" | "off"
+    fade_alt7d_max: float = 0.0               # market filter: median 7d % change of main tier below this
+    fade_ls_min: Optional[float] = 2.0        # all-accounts long/short ratio ≥ this (crowd long)
+    fade_min_oi_usd: float = 2e6
+    # Exits from 2026-12-09: fixed TP −15% / SL +10% / 48h. 2021–26 on live R (242 trades):
+    # +1.29%/trade, +0.13R, CI90 +0.21…+2.31 vs ATR 4/2 +0.21%, +0.06R (CI spans 0). Set fade_sl_atr=2.0 to go back.
+    fade_tp_atr: float = 4.0                  # ATR mode only: target = entry − 4 × ATR(4h)
+    fade_sl_atr: Optional[float] = None       # ATR mode: stop = entry + k × ATR(4h); None → % levels below
+    fade_tp_pct: float = 15.0
+    fade_sl_pct: float = 10.0
+    fade_hold_h: int = 48
+    # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2
+    # OR top-trader account L/S ≤ 1 → ~4/day, +0.56%/trade, 5/7 months > 0, CI90 −0.2…+1.4% (weak edge).
+    # Rejected HOT are stored as shadow kind "L" so the live tracker keeps comparing both.
+    long_gate: bool = False             # user 08/12: báo mọi long HOT (backtest 5 năm: gate chỉ +0.28%/lệnh)
+    long_oi_mcap_min: Optional[float] = 0.2
+    long_top_acc_max: Optional[float] = 1.0
+    mcap_refresh_h: float = 6.0
+    # Bốn mùa BTC (altscan/seasons.py, docs/ALTSCAN_SEASONS.md). Mùa = BTC vs SMA200 và SMA50 vs SMA200, nến ngày.
+    # "block": tín hiệu ngược mùa không gửi, lưu shadow "SL" (long) / "SR" (short) để tracker so sánh;
+    # "tag": gửi hết, chỉ gắn nhãn mùa; "off": không tính mùa.
+    # 2021–26 (~4.000 HOT long TP20/SL10): Xuân −1.67%/lệnh, Hạ −0.79, Thu −0.14, Đông −0.26 → long chỉ để ở Thu/Đông.
+    # short R: Hạ +0.45 (dương cả 21–24 và 25–26), Đông −0.21, Thu −0.93, Xuân −0.03 → short chỉ ở Hạ/Đông.
+    season_filter: str = "block"
+    season_long_allow: tuple = ("Thu", "Đông")
+    season_short_allow: tuple = ("Hạ", "Đông")
+    season_long_if_neg_funding: bool = True   # funding alt trung vị < 0 (short đông) → cho long mọi mùa
+    season_alert_change: bool = True          # gửi tin khi mùa (50/200) đổi
+    kline15_limit: int = 499                  # 15m bars (~5.2 days), weight 2
+    oi15_limit: int = 12                      # 15m OI points (3h)
+    cooldown_h: float = 6.0
+    # digest / report
+    digest_every_h: int = 4
+    digest_top: int = 10
+    digest_per_kind: int = 5
+    daily_report_hour_vn: int = 8
+    # outcome tracking: "win" = +win_pct before -loss_pct within horizon
+    win_pct: float = 20.0
+    loss_pct: float = 10.0
+    horizon_h: int = 72
+    # cost/safety watchdog (altscan/watchdog.py)
+    lifetime_days: int = 60                   # remind to download DB + destroy the VPS
+    tx_alert_gb: tuple = (50.0, 200.0, 500.0)  # outbound GB/month that means "not just the bot"
+
+
+CFG = Config()
+
+STABLE_BASES = {
+    "USDT", "USDC", "FDUSD", "TUSD", "BUSD", "USDP", "DAI", "USDE", "USD1", "PYUSD", "RLUSD",
+    "EUR", "EURI", "AEUR", "XUSD", "BFUSD", "USDS", "FRAX", "LUSD", "GUSD", "SUSD",
+}
+# BTC/ETH are the benchmark; gold tokens track XAU, not the altcoin cycle
+EXCLUDE_BASES = {"BTC", "ETH", "WBTC", "XAUT", "PAXG"} | STABLE_BASES
+
+# Binance underlyingSubType labels that say nothing about the sector
+GENERIC_SECTORS = {"Crypto", "USDC", "Cross Pair"}
