@@ -164,16 +164,16 @@ class OKXSwap:
     def set_isolated(self, symbol: str) -> None:
         """Margin mode is chosen per order (tdMode=isolated) on OKX."""
 
-    def set_leverage(self, symbol: str, lev: int) -> None:
+    def set_leverage(self, symbol: str, lev: int, mgn_mode: str = "isolated") -> None:
         inst, _, _ = self._info(symbol)
-        self._req("POST", "/api/v5/account/set-leverage", body={"instId": inst, "lever": str(int(lev)), "mgnMode": "isolated"})
+        self._req("POST", "/api/v5/account/set-leverage", body={"instId": inst, "lever": str(int(lev)), "mgnMode": mgn_mode})
 
     # ------------------------------------------------------------------ orders
     def market(self, symbol: str, side: str, qty: float, reduce_only: bool = False,
-               client_id: Optional[str] = None) -> dict:
+               client_id: Optional[str] = None, td_mode: str = "isolated") -> dict:
         inst, mult, i = self._info(symbol)
         sz = self._contracts(symbol, qty)
-        body = {"instId": inst, "tdMode": "isolated", "side": side.lower(), "ordType": "market", "sz": sz}
+        body = {"instId": inst, "tdMode": td_mode, "side": side.lower(), "ordType": "market", "sz": sz}
         if reduce_only:
             body["reduceOnly"] = True
         if client_id:

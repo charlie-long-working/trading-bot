@@ -1,0 +1,34 @@
+# Quỹ B (altscan/fund_b.py): paper ledger + optional OKX Demo rebalance of portfolio B, once a day.
+# Triggered by fund-b.timer (07:15 VN, after the 00:00 UTC daily close). Installed by setup_vps.sh.
+# Args in /etc/default/fund-b, e.g. FUND_B_ARGS="--commit --send" (paper) or
+# FUND_B_ARGS="--mode okx-demo --commit --send" (needs FUND_B_OKX_DEMO_* — own demo sub-account — in /opt/altscan/.env). No live-money mode.
+# Logs: journalctl -u fund-b · NAV: sudo -u altscan PYTHONPATH=/opt/altscan /opt/altscan/.venv/bin/python -m altscan.fund_b --status
+
+[Unit]
+Description=Fund B (trend BTC/ETH + momentum) paper / OKX demo -> Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=altscan
+WorkingDirectory=/opt/altscan
+Environment=PYTHONPATH=/opt/altscan
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/default/fund-b
+ExecStart=/opt/altscan/.venv/bin/python -W ignore -m altscan.fund_b $FUND_B_ARGS
+TimeoutStartSec=1200
+MemoryMax=800M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/altscan/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

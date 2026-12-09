@@ -49,6 +49,9 @@ install -m 644 "$APP/deploy/altscan/altscan.service" /etc/systemd/system/altscan
 install -m 644 "$APP/deploy/altscan/swing-crypto.service" /etc/systemd/system/swing-crypto.service
 install -m 644 "$APP/deploy/altscan/swing-crypto.timer" /etc/systemd/system/swing-crypto.timer
 mkdir -p "$APP/data/swing" && chown altscan:altscan "$APP/data/swing"
+install -m 644 "$APP/deploy/altscan/fund-b.service" /etc/systemd/system/fund-b.service
+install -m 644 "$APP/deploy/altscan/fund-b.timer" /etc/systemd/system/fund-b.timer
+mkdir -p "$APP/data/fund_b" && chown altscan:altscan "$APP/data/fund_b"
 systemctl daemon-reload
 systemctl enable --now altscan >/dev/null
 systemctl restart altscan
@@ -56,6 +59,11 @@ systemctl restart altscan
 if [ -f /etc/default/swing-crypto ]; then
   systemctl enable --now swing-crypto.timer >/dev/null
   echo "== swing-crypto: $(cat /etc/default/swing-crypto) · next: $(systemctl show swing-crypto.timer -p NextElapseUSecRealtime --value)"
+fi
+# fund B (portfolio B paper / OKX demo): daily timer (07:15 VN); enable only once /etc/default/fund-b exists
+if [ -f /etc/default/fund-b ]; then
+  systemctl enable --now fund-b.timer >/dev/null
+  echo "== fund-b: $(cat /etc/default/fund-b) · next: $(systemctl show fund-b.timer -p NextElapseUSecRealtime --value)"
 fi
 echo "== mode: $(cat /etc/default/altscan)"
 echo "== status"; systemctl --no-pager --lines=5 status altscan || true
