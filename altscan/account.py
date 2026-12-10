@@ -310,3 +310,39 @@ def fmt_strategy(db, cfg=None) -> str:
         "Vốn: 25% vốn/lệnh (lãi kép) · tối đa 6 lệnh bot · cross · dừng ngày −10% · tự dừng sau 3 ngày thua.",
     ]
     return "\n".join(lines)
+
+
+COMPARE_SINCE = "2026-12-10T05:00:00Z"   # start of the backtest-faithful (Binance) vs old (OKX demo) comparison
+
+
+def fmt_compare(db, since: str = COMPARE_SINCE) -> str:
+    """/sosanh: new selection (D/Q, Binance live) vs old selection (DO/QO = HOT with OI, OKX demo)."""
+    from altscan.config import CFG
+    lines = [f"⚖️ <b>So sánh chiến lược</b> từ {pd.Timestamp(since).tz_convert('Asia/Ho_Chi_Minh'):%d/%m %H:%M} VN",
+             "<i>Mới = đúng backtest (Binance tiền thật) · Cũ = HOT có OI (OKX demo)</i>"]
+    sig = pd.read_sql_query("SELECT kind, outcome, ret_72h FROM signals WHERE ts >= ? AND kind IN ('D','Q','DO','QO')",
+                            db, params=(since,))
+    tp = {"D": CFG.fade_tp_pct, "DO": CFG.fade_tp_pct, "Q": CFG.sq_tp_pct, "QO": CFG.sq_tp_pct}
+    sl = {"D": CFG.fade_sl_pct, "DO": CFG.fade_sl_pct, "Q": CFG.sq_sl_pct, "QO": CFG.sq_sl_pct}
+    lines.append("")
+    lines.append("<b>Tín hiệu</b> (theo giá, mọi coin, chưa tính phí):")
+    for name, ks in (("Mới", ("D", "Q")), ("Cũ", ("DO", "QO"))):
+        x = sig[sig["kind"].isin(ks)]
+        done = x[x["outcome"] != "open"]
+        r = [tp[k] if o == "win" else -sl[k] if o == "loss" else (v or 0.0)
+             for k, o, v in zip(done["kind"], done["outcome"], done["ret_72h"])]
+        avg = f" · TB {sum(r) / len(r):+.2f}%/lệnh" if r else ""
+        lines.append(f"{name}: {len(x)} tín hiệu · xong {len(done)} (chốt lời {(done['outcome'] == 'win').sum()}, "
+                     f"cắt lỗ {(done['outcome'] == 'loss').sum()}, hết giờ {(done['outcome'] == 'flat').sum()}){avg}")
+    tr = pd.read_sql_query("SELECT mode, kind, status, pnl, notional FROM trades WHERE opened >= ?", db, params=(since,))
+    lines.append("")
+    lines.append("<b>Lệnh thật</b> (sau phí, funding):")
+    for name, mode, ks in (("Mới · Binance", "live", ("D", "Q")), ("Cũ · OKX demo", "okx-demo", ("DO", "QO"))):
+        x = tr[(tr["mode"] == mode) & tr["kind"].isin(ks)]
+        c = x[x["pnl"].notna()]
+        pct = (c["pnl"] / c["notional"] * 100) if len(c) else pd.Series(dtype=float)
+        lines.append(f"{name}: {len(x)} lệnh · đang mở {(x['status'] == 'open').sum()} · đã chốt {len(c)}"
+                     + (f" · thắng {(c['pnl'] > 0).sum()} · {c['pnl'].sum():+.2f} USDT · TB {pct.mean():+.2f}%/lệnh"
+                        if len(c) else ""))
+    lines.append("<i>Backtest 5 năm: mới +1.44%/lệnh short, +5.9% long · cũ +0.74% short, +1.7% long.</i>")
+    return "\n".join(lines)

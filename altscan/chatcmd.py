@@ -40,10 +40,11 @@ HELP = ("🔎 <b>Tra coin</b>: nhắn tên coin, kèm entry nếu đang có lệ
         "🌱☀️🍂❄️ <code>mùa</code> (hoặc /mua): mùa BTC hiện tại, nên làm gì, bộ lọc long/short.\n"
         "💼 <b>Bot giao dịch</b>: /taikhoan vốn, vị thế, trạng thái · /baocao hôm nay (/baocao homqua) · "
         "/lenh [n] lịch sử vào/ra · /thang · /thua · /danhgia có nên chạy tiếp · /dung tạm dừng · /chaytiep chạy lại\n"
-        "🧭 /chienluoc: luật vào lệnh và thị trường đang cho short D / long ép short hay chưa")
+        "🧭 /chienluoc: luật vào lệnh và thị trường đang cho short D / long ép short hay chưa\n"
+        "⚖️ /sosanh: chiến lược mới (Binance) so với bản cũ (OKX demo)")
 SEASON_RE = re.compile(r"^/?(mùa|mua|season|seasons)\b", re.I)
 ACCOUNT_RE = re.compile(r"^/(taikhoan|tk|account|baocao|report|lenh|lichsu|history|thang|win|thua|loss|danhgia|review|"
-                        r"dung|pause|chaytiep|resume|chienluoc|strategy)(?:@\w+)?\b\s*(.*)$", re.I)
+                        r"dung|pause|chaytiep|resume|chienluoc|strategy|sosanh|compare)(?:@\w+)?\b\s*(.*)$", re.I)
 
 
 # --------------------------------------------------------------------------- parsing
@@ -351,10 +352,10 @@ class ChatLoop:
         from altscan import account as A
         from altscan.executor import TradeCfg, from_env
         now = now or pd.Timestamp.now(tz="UTC")
-        if cmd in ("chienluoc", "strategy"):
+        if cmd in ("chienluoc", "strategy", "sosanh", "compare"):
             db = sqlite3.connect(self.db_path, timeout=15)
             try:
-                return A.fmt_strategy(db)
+                return A.fmt_strategy(db) if cmd in ("chienluoc", "strategy") else A.fmt_compare(db)
             finally:
                 db.close()
         if self.trade_client is None:

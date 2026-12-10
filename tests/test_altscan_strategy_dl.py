@@ -121,3 +121,42 @@ class BacktestEventTests(unittest.TestCase):
         t = self._t("2026-12-10 11:00", b=(90, 60, 0), x=(50, 60, 0))
         t["chg24_bt"] = 35.0                                                 # breakout already up >30% in 24h
         self.assertFalse(bt_hot_events(t, self.store, CFG)["AUSDT"])
+
+
+class CompareTests(unittest.TestCase):
+    def test_compare_report_splits_new_and_old(self):
+        import tempfile
+        from pathlib import Path
+        from altscan.account import fmt_compare
+        from altscan.executor import TRADES_SCHEMA
+        from altscan.store import Store
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "t.db")
+            st.db.executescript(TRADES_SCHEMA)
+            now = pd.Timestamp("2026-12-11 01:00", tz="UTC")
+            for k, sym in (("D", "AUSDT"), ("DO", "BUSDT"), ("DO", "CUSDT")):
+                st.add_signal(ts=now, symbol=sym, kind=k, a=0, b=90, c=0, x=70, price=1.0, stop=1.1, sent=0)
+            st.db.execute("UPDATE signals SET outcome='win' WHERE symbol='AUSDT'")
+            st.db.execute("UPDATE signals SET outcome='loss' WHERE symbol='BUSDT'")
+            st.db.execute("INSERT INTO trades(mode, symbol, kind, side, qty, entry, notional, opened, status, pnl) "
+                          "VALUES('okx-demo','BUSDT','DO',-1,1,1,500,'2026-12-11T01:00:00Z','closed',-50)")
+            st.db.commit()
+            out = fmt_compare(st.db)
+            st.close()
+        self.assertIn("Mới: 1 tín hiệu · xong 1 (chốt lời 1, cắt lỗ 0, hết giờ 0) · TB +18.00%/lệnh", out)
+        self.assertIn("Cũ: 2 tín hiệu · xong 1 (chốt lời 0, cắt lỗ 1, hết giờ 0) · TB -10.00%/lệnh", out)
+        self.assertIn("Cũ · OKX demo: 1 lệnh · đang mở 0 · đã chốt 1 · thắng 0 · -50.00 USDT · TB -10.00%/lệnh", out)
+
+    def test_demo_executor_ignores_pause(self):
+        import tempfile
+        from pathlib import Path
+        from altscan import account
+        from altscan.executor import Executor
+        from altscan.store import Store
+        from tests.test_altscan_executor import FakeUM, NOW, lv_short
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "t.db")
+            account.pause(st.db, "test")
+            self.assertIn("tạm dừng", Executor(FakeUM(), st).open(1, "AUSDT", "D", lv_short(), 1e9, NOW))
+            self.assertIn("✅", Executor(FakeUM(), st, pause_guard=False).open(2, "BUSDT", "DO", lv_short(), 1e9, NOW))
+            st.close()

@@ -66,10 +66,11 @@ class TradeCfg:
     margin_mode: str = "cross"       # "cross" | "isolated" (cross from 2026-12-09, user choice; Binance only)
 
 
-def from_env() -> Optional[BinanceUM]:
-    """Reads ALTSCAN_TRADE + keys from the environment or the repo .env (chmod 600 on the VPS)."""
+def from_env(var: str = "ALTSCAN_TRADE") -> Optional[BinanceUM]:
+    """Reads ALTSCAN_TRADE (or ALTSCAN_SHADOW_TRADE: the old strategy on a demo account) + keys from the
+    environment or the repo .env (chmod 600 on the VPS)."""
     import notify.telegram  # noqa: F401 — loads <repo>/.env into os.environ without overriding
-    mode = os.environ.get("ALTSCAN_TRADE", "off").lower()
+    mode = os.environ.get(var, "off").lower()
     if mode in ("okx-demo", "okx-live"):
         from exchange.okx_swap import OKXSwap
         pre = "OKX_DEMO_" if mode == "okx-demo" else "OKX_"
@@ -83,8 +84,10 @@ def from_env() -> Optional[BinanceUM]:
 
 
 class Executor:
-    def __init__(self, client: BinanceUM, store: Store, tc: TradeCfg = TradeCfg()):
-        self.c, self.store, self.tc = client, store, tc
+    def __init__(self, client: BinanceUM, store: Store, tc: TradeCfg = TradeCfg(), pause_guard: bool = True):
+        """pause_guard: honour /dung and the 3-losing-days pause (False for the demo comparison executor, so its
+        losses never pause real-money trading)."""
+        self.c, self.store, self.tc, self.pause_guard = client, store, tc, pause_guard
         venue = getattr(client, "venue", "binance")
         self.mode = ("demo" if client.demo else "live") if venue == "binance" else f"{venue}-{'demo' if client.demo else 'live'}"
         store.db.executescript(TRADES_SCHEMA)
@@ -130,7 +133,7 @@ class Executor:
     # ------------------------------------------------------------------ entry
     def open(self, signal_id: int, symbol: str, kind: str, lv: Levels, qv24: float, now: pd.Timestamp) -> str:
         """Place one trade. Returns a short Vietnamese status line for Telegram/log."""
-        why = account.paused(self.store.db)
+        why = account.paused(self.store.db) if self.pause_guard else None
         if why:
             return f"⏸ {symbol}: bot đang tạm dừng ({why}), chỉ báo tin · /chaytiep để chạy lại"
         try:
@@ -209,7 +212,7 @@ class Executor:
     def manage(self, now: pd.Timestamp) -> List[str]:
         """Time exits, mark trades closed by TP/SL, cancel leftover TP/SL. Returns Telegram lines."""
         out: List[str] = []
-        msg = account.check_pause(self.store.db, self.mode, now)
+        msg = account.check_pause(self.store.db, self.mode, now) if self.pause_guard else None
         if msg:
             log.warning("auto-trading paused: %s", msg)
             out.append(msg)

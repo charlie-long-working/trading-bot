@@ -171,6 +171,8 @@ KIND_LABEL = {
     "R": "SHORT: coin vừa bơm, đám đông long, alt yếu",
     "D": "SHORT D: coin vừa bơm, đám đông long, alt yếu hoặc USDT.D tăng",
     "Q": "LONG ép short: alt mạnh, BTC trên TB50, đám đông short",
+    "DO": "Short D bản cũ (HOT có OI, OKX demo)",
+    "QO": "Long ép short bản cũ (HOT có OI, OKX demo)",
     "L": "Long HOT bị bộ lọc loại",
     "SL": "Long HOT ngược mùa (bị chặn)",
     "SR": "Short R ngược mùa (bị chặn)",

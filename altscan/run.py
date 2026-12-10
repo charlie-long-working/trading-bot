@@ -62,7 +62,8 @@ _MACRO = MacroCache()
 
 def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCache, dry_run: bool,
           top: int = 0, force_digest: bool = False, force_daily: bool = False,
-          symbols: Optional[List[str]] = None, mcap: Optional[McapCache] = None, executor=None) -> dict:
+          symbols: Optional[List[str]] = None, mcap: Optional[McapCache] = None, executor=None,
+          shadow_executor=None) -> dict:
     send = _send_fn(dry_run)
     res = run_scan(client, cfg, cache, symbols)
     t = res.table
@@ -82,7 +83,9 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     # ---------------------------------------------------------------- HOT alerts
     # shadow kinds: logged + tracked, never alerted, never block real alerts.
     # F = 15m trigger, D = short D / Q = long ép short (when their mode is "shadow"), L = long HOT rejected by the gate
-    shadow = tuple(k for k, mode in (("F", cfg.fast_mode), ("D", cfg.fade_mode), ("Q", cfg.sq_mode),
+    # DO / QO = the OLD short D / long Q selection (HOT scored with OI, every scan): logged + traded on the demo
+    # account only (ALTSCAN_SHADOW_TRADE), never alerted, so the two selections can be compared on real fills.
+    shadow = ("DO", "QO") + tuple(k for k, mode in (("F", cfg.fast_mode), ("D", cfg.fade_mode), ("Q", cfg.sq_mode),
                                      ("L", "shadow" if cfg.long_gate else "off")) if mode == "shadow")
     # ---------------------------------------------------------------- four seasons (daily, BTC SMA50/200)
     season = _SEASON.get(client, t, now, store) if (cfg.season_filter != "off" or cfg.sq_btc_sma50) else None
@@ -110,6 +113,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     t = add_positioning(client, t, list(t.index[(kinds != "") | long_hot | bt_hot]))
     fade = fade_mask(t, bt_hot, alt7d_bt, cfg, usdtd30)
     squeeze = squeeze_mask(t, bt_hot, alt7d_bt, btc_up, cfg)
+    fade_old = fade_mask(t, long_hot, reg["alt7d"], cfg, usdtd30)        # old selection (10/12 03:26–12:00 VN)
+    squeeze_old = squeeze_mask(t, long_hot, reg["alt7d"], btc_up, cfg)
     gate = long_gate(t, cfg)
     cand = t[(kinds != "").to_numpy()].assign(kind=kinds[kinds != ""]).sort_values("X", ascending=False)
     cand = cand[~(fade | squeeze).reindex(cand.index).fillna(False).to_numpy()]   # D / Q win over long HOT
@@ -159,6 +164,15 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     store.set("strategy_state", json.dumps({
         "ts": f"{now_vn():%d/%m %H:%M}", "alt7d": round(float(alt7d_bt), 2), "usdtd_30d": usdtd30,
         "btc_vs50": None if btc_vs50 is None else round(btc_vs50, 2)}))
+    to_shadow = []
+    for kind, base, mask in (("DO", "D", fade_old), ("QO", "Q", squeeze_old)):
+        for sym, r in t[mask.to_numpy()].iterrows():
+            last = store.last_alert(sym, kinds=("DO", "QO"))
+            if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
+                continue
+            lv = levels(r, base, cfg)
+            sid = _add(store, now, sym, r, kind, lv, extra_tag="chiến lược cũ (demo)")
+            to_shadow.append((sid, sym, kind, lv, _f(r.get("qv24")) or 0.0))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
         if ok and not dry_run:
@@ -173,6 +187,12 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             log.info("trade: %s", ln)
         if lines:
             deliver([f"🤖 <b>Bot lệnh ({executor.mode})</b>\n" + "\n".join(h(x) for x in lines)], send, dry_run)
+    if shadow_executor is not None:            # old strategy on the demo account: log only, no Telegram per trade
+        lines = shadow_executor.manage(now)
+        for sid, sym, kind, lv, qv in to_shadow:
+            lines.append(shadow_executor.open(sid, sym, kind, lv, qv, now))
+        for ln in lines:
+            log.info("demo trade (cũ): %s", ln)
     n_shadow = 0
     if shadow and cfg.hot_fast is not None:
         for sym, r in t[fast_mask(t, cfg).to_numpy()].iterrows():
@@ -219,6 +239,9 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             rep = executor.daily_report(now) if executor is not None else None
             if rep:
                 deliver([rep], send, dry_run)          # HTML, dynamic text escaped in altscan.account
+            if shadow_executor is not None:
+                from altscan.account import fmt_compare
+                deliver([fmt_compare(store.db)], send, dry_run)
         store.set("last_daily", today)
 
     if season is not None:
@@ -304,6 +327,13 @@ def main(argv=None) -> int:
     executor = Executor(um, store) if um is not None else None
     if executor:
         log.info("auto-trading ON (%s)", executor.mode)
+    sm = from_env("ALTSCAN_SHADOW_TRADE")
+    shadow_executor = Executor(sm, store, pause_guard=False) if sm is not None else None
+    if shadow_executor is not None and executor is not None and shadow_executor.mode == executor.mode:
+        log.error("ALTSCAN_SHADOW_TRADE must be a different account than ALTSCAN_TRADE → shadow off")
+        shadow_executor = None
+    if shadow_executor:
+        log.info("old strategy on %s (comparison)", shadow_executor.mode)
     if not (a.dry_run or a.once or a.no_chat):
         from altscan import chatcmd
         chatcmd.start(Path(a.db))
@@ -312,7 +342,8 @@ def main(argv=None) -> int:
     try:
         while True:
             try:
-                out = cycle(client, store, CFG, cache, a.dry_run, a.top, a.digest, a.daily, syms, executor=executor)
+                out = cycle(client, store, CFG, cache, a.dry_run, a.top, a.digest, a.daily, syms, executor=executor,
+                            shadow_executor=shadow_executor)
                 log.info("cycle ok %s", out)
                 fails = 0
             except BinanceBlocked as e:
