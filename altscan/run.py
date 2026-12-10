@@ -151,7 +151,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
                 continue
             lv = levels(r, kind, cfg)
-            sid = _add(store, now, sym, r, kind, lv, extra_tag="shadow" if mode == "shadow" else "")
+            tag = ", ".join(x for x in ("shadow" if mode == "shadow" else "", _sm_tag(r, cfg) if kind == "D" else "") if x)
+            sid = _add(store, now, sym, r, kind, lv, extra_tag=tag)
             if kind == "D":
                 n_fade += 1
             else:
@@ -171,7 +172,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             if last is not None and now - last < timedelta(hours=cfg.cooldown_h):
                 continue
             lv = levels(r, base, cfg)
-            sid = _add(store, now, sym, r, kind, lv, extra_tag="chiến lược cũ (demo)")
+            tag = "chiến lược cũ (demo)" + (", " + _sm_tag(r, cfg) if kind == "DO" else "")
+            sid = _add(store, now, sym, r, kind, lv, extra_tag=tag)
             to_shadow.append((sid, sym, kind, lv, _f(r.get("qv24")) or 0.0))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
@@ -257,8 +259,15 @@ def _add(store: Store, now, sym: str, r: pd.Series, kind: str, lv, extra_tag: st
         stop=float(lv.sl), target=float(lv.tp), hold_h=int(lv.hold_h), chg_24h=_f(r["chg_24h"]),
         vol_x=_f(r["vol_x"]), oi_chg_4h=_f(r["oi_chg_4h"]), oi_chg_24h=_f(r["oi_chg_24h"]),
         funding=_f(r["funding"]), oi_mcap=_f(r.get("oi_mcap")), ls_acc=_f(r.get("ls_acc")),
-        top_acc=_f(r.get("top_acc")), tags=", ".join(x for x in (r["tags"], extra_tag) if x),
+        top_acc=_f(r.get("top_acc")), taker_1h=_f(r.get("taker_1h")), tags=", ".join(x for x in (r["tags"], extra_tag) if x),
         sectors=r["sectors"], sent=0)
+
+
+def _sm_tag(r: pd.Series, cfg) -> str:
+    """Smart-money filter verdict, logged only (see screener.smart_ok)."""
+    from altscan.screener import smart_ok
+    ok = smart_ok(r, cfg)
+    return "SM ?" if ok is None else ("SM ✓" if ok else "SM ✗")
 
 
 def _real(df: pd.DataFrame, shadow: tuple) -> pd.DataFrame:

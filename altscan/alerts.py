@@ -100,6 +100,12 @@ def format_fade(symbol: str, r: pd.Series, lv, alt7d: float, btc_note: Optional[
         f"<i>{h(lv.how)} · {h(NOTE.get(kind, ''))}</i>",
         h(season),
     ]
+    if kind == "D" and r.get("taker_1h") == r.get("taker_1h") and r.get("taker_1h") is not None:
+        from altscan.config import CFG
+        from altscan.screener import smart_ok
+        ok = smart_ok(r, CFG)
+        lines.insert(4, f"Smart money (đang theo dõi, chưa lọc lệnh): top trader TK {r.get('top_acc', float('nan')):.2f} · "
+                        f"taker mua/bán 1h {r['taker_1h']:.2f} → {'✓ qua' if ok else '✗ không qua'}")
     if r.get("tags"):
         lines.append(f"⚠️ {h(r['tags'])}")
     if btc_note:

@@ -334,6 +334,21 @@ def fmt_compare(db, since: str = COMPARE_SINCE) -> str:
         avg = f" · TB {sum(r) / len(r):+.2f}%/lệnh" if r else ""
         lines.append(f"{name}: {len(x)} tín hiệu · xong {len(done)} (chốt lời {(done['outcome'] == 'win').sum()}, "
                      f"cắt lỗ {(done['outcome'] == 'loss').sum()}, hết giờ {(done['outcome'] == 'flat').sum()}){avg}")
+    sm = pd.read_sql_query("SELECT kind, tags, outcome, ret_72h FROM signals WHERE ts >= ? AND kind IN ('D','DO')",
+                           db, params=(since,))
+    if len(sm):
+        lines.append("")
+        lines.append("<b>Bộ lọc smart money cho short D</b> (chỉ theo dõi):")
+        for name, k in (("Mới", "D"), ("Cũ", "DO")):
+            for lab, mark in (("qua ✓", "SM ✓"), ("không qua ✗", "SM ✗")):
+                x = sm[(sm["kind"] == k) & sm["tags"].fillna("").str.contains(mark, regex=False)]
+                if not len(x):
+                    continue
+                done = x[x["outcome"] != "open"]
+                r = [tp[k] if o == "win" else -sl[k] if o == "loss" else (v or 0.0)
+                     for o, v in zip(done["outcome"], done["ret_72h"])]
+                lines.append(f"{name} {lab}: {len(x)} tín hiệu · xong {len(done)}"
+                             + (f" · TB {sum(r) / len(r):+.2f}%/lệnh" if r else ""))
     tr = pd.read_sql_query("SELECT mode, kind, status, pnl, notional FROM trades WHERE opened >= ?", db, params=(since,))
     lines.append("")
     lines.append("<b>Lệnh thật</b> (sau phí, funding):")

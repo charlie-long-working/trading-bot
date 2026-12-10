@@ -69,6 +69,10 @@ class Config:
     sq_tp_pct: float = 40.0
     sq_sl_pct: float = 10.0
     sq_hold_h: int = 72
+    # smart-money filter for short D, LOGGED ONLY from 2026-12-10 (signals.taker_1h + tag "SM ✓/✗"); thresholds =
+    # Q1 top_acc / Q3 taker_1h of the 2021-11→2024-05 short D events (research/altscan_strategy_dl/smart2.py)
+    sm_top_acc_min: float = 1.65
+    sm_taker_1h_max: float = 1.32
     # long HOT (B/X) stays an alert only: 2021-26 negative in nearly every regime → never auto-traded
     trade_long_hot: bool = False
     # long gate (screener): live HOT was ≈ −0.9%/trade over 6 months. Keep only HOT where OI/market cap ≥ 0.2

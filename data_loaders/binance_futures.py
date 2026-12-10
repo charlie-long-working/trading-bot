@@ -137,6 +137,13 @@ class BinanceFutures:
                 out[key] = float(raw[-1]["longShortRatio"])
         return out
 
+    def taker_ratio(self, symbol: str, period: str = "5m", limit: int = 12) -> Optional[float]:
+        """Mean taker buy/sell volume ratio over the last `limit` periods (default: the last hour of 5m points)."""
+        raw = self.get("/futures/data/takerlongshortRatio", {"symbol": symbol, "period": period, "limit": limit},
+                       weight=1)
+        vals = [float(r["buySellRatio"]) for r in raw or [] if r.get("buySellRatio") not in (None, "")]
+        return sum(vals) / len(vals) if vals else None
+
     def oi_hist_range(self, symbol: str, hours: int = 720, period: str = "1h") -> pd.DataFrame:
         """Up to 30 days of OI history (`hours` worth of `period` points), paging backwards 500 at a time."""
         per_hour = {"5m": 12, "15m": 4, "30m": 2, "1h": 1}.get(period, 1)

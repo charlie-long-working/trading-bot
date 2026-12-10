@@ -160,3 +160,28 @@ class CompareTests(unittest.TestCase):
             self.assertIn("tạm dừng", Executor(FakeUM(), st).open(1, "AUSDT", "D", lv_short(), 1e9, NOW))
             self.assertIn("✅", Executor(FakeUM(), st, pause_guard=False).open(2, "BUSDT", "DO", lv_short(), 1e9, NOW))
             st.close()
+
+
+class SmartMoneyLogTests(unittest.TestCase):
+    def test_smart_ok(self):
+        from altscan.screener import smart_ok
+        self.assertTrue(smart_ok(pd.Series({"top_acc": 2.0, "taker_1h": 1.1}), CFG))
+        self.assertFalse(smart_ok(pd.Series({"top_acc": 1.5, "taker_1h": 1.1}), CFG))   # top traders not long enough
+        self.assertFalse(smart_ok(pd.Series({"top_acc": 2.0, "taker_1h": 1.5}), CFG))   # buying still hot
+        self.assertIsNone(smart_ok(pd.Series({"top_acc": 2.0, "taker_1h": float("nan")}), CFG))
+
+    def test_positioning_adds_taker(self):
+        from altscan.screener import add_positioning
+
+        class C:
+            def ls_ratios(self, s):
+                return {"ls_acc": 1.8, "top_acc": 2.1, "top_pos": 1.2}
+
+            def taker_ratio(self, s):
+                if s == "BUSDT":
+                    raise RuntimeError("boom")
+                return 1.05
+        t = add_positioning(C(), pd.DataFrame(index=["AUSDT", "BUSDT", "CUSDT"]), ["AUSDT", "BUSDT"])
+        self.assertEqual(t.loc["AUSDT", "taker_1h"], 1.05)
+        self.assertEqual(t.loc["BUSDT", "ls_acc"], 1.8)                                 # taker error keeps L/S
+        self.assertTrue(pd.isna(t.loc["BUSDT", "taker_1h"]) and pd.isna(t.loc["CUSDT", "ls_acc"]))

@@ -97,7 +97,7 @@ losses cannot pause real trading. The new selection (`D` / `Q`) trades on Binanc
 Telegram `/sosanh` and the 08:00 report compare signal outcomes (all coins) and real fills (trades table: `mode` live vs
 okx-demo) from `account.COMPARE_SINCE`.
 
-## Research 2026-12-10: smart money and entry timing (not live)
+## Research 2026-12-10: smart money and entry timing (logged from 2026-12-10 13:50 VN, not traded)
 
 Binance Vision metrics at the signal close, on the backtest-faithful events (`smart.py`, `smart2.py`). Thresholds were
 picked on 2021-11 → 2024-05 and checked on 2024-06 → 2026-12:
@@ -112,6 +112,7 @@ picked on 2021-11 → 2024-05 and checked on 2024-06 → 2026-12:
 Portfolio with both filters: 24–26 $14.8k → $17.1k with DD −33% → −28%; last 12 months $3.3k → $4.8k; but 21–24 is lower
 ($16.1k → $11.8k, fewer trades to compound). Top traders' position-ratio change and funding were not stable across
 halves. Long Q has too few trades (~35 per bucket) to filter.
+Live logging: `add_positioning` also fetches `taker_1h` (mean of the last 12 five-minute `takerlongshortRatio` points); D and DO signals get the tag `SM ✓` / `SM ✗` / `SM ?` (`screener.smart_ok`, thresholds `cfg.sm_top_acc_min` / `cfg.sm_taker_1h_max`), and `/sosanh` reports their outcomes separately.
 Entry timing for short D: waiting 1–2h is worse (+0.73% / +0.49% vs +1.04% in 24–26). A limit order 2% above the signal
 helps per trade (+1.61%) but fills only ~65% of signals. Waiting for the first red 1h bar is no better.
 

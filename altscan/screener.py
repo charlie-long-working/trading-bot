@@ -60,20 +60,42 @@ def add_mcap(table: pd.DataFrame, caps: Dict[str, CoinMatch]) -> pd.DataFrame:
 
 def add_positioning(client: BinanceFutures, table: pd.DataFrame, symbols: Iterable[str],
                     workers: int = 4) -> pd.DataFrame:
-    """ls_acc / top_acc / top_pos (latest 1h value) for `symbols`; NaN for the rest or on error."""
+    """ls_acc / top_acc / top_pos (latest 1h value) and taker_1h (mean taker buy/sell ratio of the last hour) for
+    `symbols`; NaN for the rest or on error."""
     t = table.copy()
-    for c in ("ls_acc", "top_acc", "top_pos"):
+    for c in ("ls_acc", "top_acc", "top_pos", "taker_1h"):
         if c not in t:
             t[c] = np.nan
     syms = [s for s in dict.fromkeys(symbols) if s in t.index]
     if not syms:
         return t
-    got = fetch_many(syms, client.ls_ratios, workers,
+    def one(s):
+        d = dict(client.ls_ratios(s))
+        if hasattr(client, "taker_ratio"):
+            try:
+                d["taker_1h"] = client.taker_ratio(s)
+            except Exception as e:                     # optional column: never drop the L/S ratios for it
+                log.warning("taker_ratio %s: %s", s, str(e)[:120])
+        return {k: v for k, v in d.items() if v is not None}
+    got = fetch_many(syms, one, workers,
                      on_error=lambda s, e: log.warning("ls_ratios %s: %s", s, str(e)[:120]))
     for s, d in got.items():
         for c, v in d.items():
             t.loc[s, c] = v
     return t
+
+
+def smart_ok(r, cfg) -> Optional[bool]:
+    """Short D smart-money filter under observation (2026-12-10, not traded): top-trader accounts still long
+    (top_acc > sm_top_acc_min) and the last hour's taker buying has cooled (taker_1h ≤ sm_taker_1h_max).
+    None when either value is missing."""
+    try:
+        ta, tk = float(r.get("top_acc")), float(r.get("taker_1h"))
+    except (TypeError, ValueError):
+        return None
+    if ta != ta or tk != tk:
+        return None
+    return ta > cfg.sm_top_acc_min and tk <= cfg.sm_taker_1h_max
 
 
 def long_gate(t: pd.DataFrame, cfg) -> pd.Series:
