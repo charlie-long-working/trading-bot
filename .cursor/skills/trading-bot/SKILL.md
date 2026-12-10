@@ -39,7 +39,7 @@ Kiểm lại bằng skill `vps-bot-ops` (mục "Trạng thái nhanh") trước k
 | Lọc bốn mùa | `season_filter="block"` (live từ 08/12 20:09) | mùa lúc deploy: **Đông** → không chặn gì; `long_gate=False` (user muốn nhận mọi long HOT) |
 | `fund-b.timer` 07:15 VN | **paper** (`/etc/default/fund-b` = `--commit --send`) | chạy lần đầu 09/12. okx-demo **chờ** sub-account demo riêng (xem Quỹ B) |
 | `swing-crypto.timer` 07:10 VN | gửi thật | BTC/ETH 1D/1W |
-| Backup Drive (Mac) | launchd `local.trading-bot.drive-backup` mỗi giờ | `~/.local/bin/trading-bot-drive-backup.sh` (bản chép của `deploy/altscan/backup_to_drive.sh` — sửa xong phải chép lại) |
+| Backup Drive (Mac) | launchd `local.trading-bot.drive-backup` mỗi giờ → Google Drive `My Drive/Trading bot` (từ 10/12/2026, user chốt) | `~/.local/bin/trading-bot-drive-backup.sh` (bản chép của `deploy/altscan/backup_to_drive.sh` — sửa xong phải chép lại). Mỗi giờ: CSV lệnh/tín hiệu, log, lịch sử OKX (live + demo). 1 lần/ngày UTC: `altscan` + `fund_b` DB nén `.db.gz` (`db/daily` giữ 30 ngày, `db/monthly` bản đầu tháng giữ mãi, `db/altscan-latest.db.gz`), `lan_quet.csv.gz`; ép chạy đủ bằng `FULL=1`. VPS: DB 7 MB, +1.7 MB/ngày, ổ trống 16 GB → chưa cần dọn |
 
 **Chờ user quyết (đừng tự làm):** đổi rủi ro/số lệnh/tắt long; Fund B okx-demo cần user tạo sub-account demo thứ hai + tự nhập `FUND_B_OKX_DEMO_*`. Toàn bộ code altscan/Fund B/mùa đã merge vào `main` (PR #2, `a127a1f`, 09/12/2026); VPS chạy đúng code này (deploy từ `18a165e`).
 
