@@ -84,3 +84,40 @@ class StrategyCmdTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BacktestEventTests(unittest.TestCase):
+    """D/Q only on the first backtest-style HOT (closed bar, no OI) per coin per 6h, each bar once."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from altscan.store import Store
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "t.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def _t(self, bar, b=(90, 60, 90), x=(50, 75, 50), tier=("main", "main", "small")):
+        return pd.DataFrame({"B_bt": b, "X_bt": x, "chg24_bt": [10.0] * 3, "tier": list(tier),
+                             "bt_bar": [pd.Timestamp(bar, tz="UTC")] * 3}, index=["AUSDT", "BUSDT", "CUSDT"])
+
+    def test_first_hot_per_6h_and_each_bar_once(self):
+        from altscan.screener import bt_hot_events
+        ev = lambda bar, **k: bt_hot_events(self._t(bar, **k), self.store, CFG).tolist()
+        self.assertEqual(ev("2026-12-10 03:00"), [True, True, False])       # B≥85 / X≥70, small tier never
+        self.assertEqual(ev("2026-12-10 03:00"), [False, False, False])     # same closed bar seen again (next 15m scan)
+        self.assertEqual(ev("2026-12-10 05:00"), [False, False, False])     # still HOT 2h later: cooldown
+        self.assertEqual(ev("2026-12-10 09:00"), [True, True, False])       # 6h after the last event
+        self.assertEqual(ev("2026-12-10 16:00", b=(70, 60, 0), x=(50, 60, 0)), [False, False, False])
+
+    def test_hot_with_oi_only_is_not_an_event(self):
+        from altscan.screener import bt_hot_events
+        t = self._t("2026-12-10 03:00", b=(66, 60, 0), x=(69, 60, 0))      # e.g. LA 10/12: B 86 only with OI points
+        self.assertFalse(bt_hot_events(t, self.store, CFG).any())
+        self.assertTrue(bt_hot_events(self._t("2026-12-10 04:00", b=(84, 60, 0), x=(70, 60, 0)), self.store, CFG)["AUSDT"])
+        t = self._t("2026-12-10 11:00", b=(90, 60, 0), x=(50, 60, 0))
+        t["chg24_bt"] = 35.0                                                 # breakout already up >30% in 24h
+        self.assertFalse(bt_hot_events(t, self.store, CFG)["AUSDT"])

@@ -93,6 +93,9 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
         last["bar_time"] = f.index[-1]
         # breakout on the last *closed* bar counts too (forming bar volume is partial)
         last["_prev"] = prev
+        fc = f[f["closed"]] if "closed" in f else f.iloc[:-1]
+        last["_bt"] = fc.iloc[-1] if len(fc) else prev        # last CLOSED 1h bar: backtest-style scoring
+        last["_bt_bar"] = fc.index[-1] if len(fc) else f.index[-2]
         # 15m trigger on the last *closed* 15m bar (the cycle runs right after a 15m close)
         if kl15 is not None and len(kl15) > 300:
             f15 = fast_features(kl15, oi15, now=now)
@@ -107,7 +110,7 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
 
     if not rows:
         raise RuntimeError("no symbol scanned")
-    table = pd.DataFrame([r.drop("_prev") for r in rows]).set_index("symbol")
+    table = pd.DataFrame([r.drop(["_prev", "_bt", "_bt_bar"]) for r in rows]).set_index("symbol")
     prev = pd.DataFrame([r["_prev"] for r in rows], index=table.index)
     table["rs_rank"] = snapshot_rs_rank(table, main=table["tier"] == "main")
     prev["rs_rank"] = table["rs_rank"]
@@ -118,6 +121,16 @@ def run_scan(client: BinanceFutures, cfg: Config = CFG, cache: Optional[Universe
     scored["ctx_X"] = prev_scored["X"]
     scored["ctx_C"] = prev_scored["C"]
     scored["F"] = score_fast(scored) if "vol_x15" in scored else 0.0
+    # Backtest-style scores for short D / long Q (docs/ALTSCAN_STRATEGY_DL.md): last closed 1h bar, NO OI terms,
+    # exactly how the 2021-26 study scored HOT (it had no OI history).
+    bt = pd.DataFrame([r["_bt"] for r in rows], index=table.index)
+    bt["rs_rank"] = snapshot_rs_rank(bt, main=table["tier"] == "main")
+    for c in ("oi_chg_1h", "oi_chg_4h", "oi_chg_24h"):
+        bt[c] = float("nan")
+    sb = score_frame(bt, tags=False)
+    scored["B_bt"], scored["X_bt"] = sb["B"], sb["X"]
+    scored["chg24_bt"], scored["chg168_bt"] = bt["chg_24h"], bt["chg_168h"]
+    scored["bt_bar"] = pd.Series([r["_bt_bar"] for r in rows], index=table.index)
     for k in ("B", "X"):
         scored[k] = pd.concat([scored[k], prev_scored[k]], axis=1).max(axis=1)
     by_sym = {c.symbol: c for c in coins}

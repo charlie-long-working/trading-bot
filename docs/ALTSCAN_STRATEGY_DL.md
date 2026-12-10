@@ -5,7 +5,7 @@ long HOT lost money in almost every regime from 2021 to 2026.
 
 | | Short D (kind `D`) | Long ép short (kind `Q`) |
 |---|---|---|
-| Coin | long HOT (B ≥ 85 with 24h < 30%, or X ≥ 70) | long HOT |
+| Coin | backtest-style HOT: B ≥ 85 with 24h < 30%, or X ≥ 70, scored **without OI** on the last closed 1h bar, first HOT per coin per 6h | same |
 | Market | alt median 7d < 0 **or** USDT.D proxy 30d change > 0 | alt median 7d > 0 **and** BTC daily close > SMA50 |
 | Crowd | all-accounts L/S ≥ 1.5 (crowd long) | all-accounts L/S ≤ 0.8 (crowd short) |
 | Liquidity | OI ≥ $2M | OI ≥ $2M |
@@ -60,6 +60,34 @@ Known weaknesses:
   2 days).
 - Long trades are rare (about 17 a year, none while BTC is below SMA50) and their results swing a lot.
 - Data before 2023 has fewer coins, so its results may look better than live trading would.
+
+## Live signal selection must match the backtest (fixed 2026-12-10 12:00 VN)
+
+The 2021–26 study scored HOT **without OI**, because it had no OI history, so B ≥ 85 never fired there. The live scanner
+adds OI points (up to +20 on B, and more on X through A), so from 10/12 03:26 to 12:00 VN the bot picked short D / long Q
+from a HOT set about 11× larger than the one backtested. It also re-checked D at every 15-minute scan. One trade came
+from this: LAUSDT short on 10/12 (B 86 with OI 4h +52%, only 66 without OI).
+
+Re-test with real Binance Vision OI for ~113k candidate coin-days (`livestyle_oi.py` → `livestyle3.py`), using the same
+exits and portfolio rules ($2,000, 25%, max 6, day stop 10%):
+
+| | A. backtest selection (live now) | B. live 10/12 03:26–12:00 | C. B + first HOT/6h |
+|---|---|---|---|
+| Short D per year · win · avg/trade | 180 · 55% · +1.44% | 1,966 · 53% · +0.74% | 1,912 · 53% · +0.75% |
+| Long Q per year · win · avg/trade | 24 · 45% · +5.9% | 238 · 39% · +1.7% | 213 · 39% · +2.0% |
+| Max DD 12/2021 → 12/2026 | −33% | −65% | −52% |
+| 2025 | +262% | −29% | +69% |
+| Rolling 6 months: positive · worst | 97% · −3% | 72% · −53% | 78% · −29% |
+| Rolling 9 months: positive · worst | 100% · +18% | 72% · −43% | 92% · −19% |
+
+Without the 6-trade limit and the day stop (`nolimit.py`): A barely changes (×73, DD −40%); B and C drop 80–90%
+(20+ correlated shorts open at once).
+
+Live implementation: `altscan/scan.py` scores the last closed 1h bar with the OI columns blanked (`B_bt`, `X_bt`,
+`chg24_bt`, `chg168_bt`, `bt_bar`). `altscan/screener.py` `bt_hot_events` keeps the first HOT per coin per 6h, and each
+closed bar is evaluated once (meta `bt_last_bar`, `bt_hot_<symbol>`). D/Q use the alt median 7d of the closed bar.
+Parity check on real history (`parity.py`, 5 past hours with 24 study HOT events): B is identical, X is within
+0.3–1.6 points, and 23 of 24 HOT flags match. The one mismatch sits at X ≈ 70, because live features only see 499 1h bars.
 
 ## Files
 

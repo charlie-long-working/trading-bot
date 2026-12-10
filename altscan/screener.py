@@ -87,6 +87,39 @@ def long_gate(t: pd.DataFrame, cfg) -> pd.Series:
     return ok
 
 
+def bt_hot_events(t: pd.DataFrame, store, cfg, cooldown_h: Optional[float] = None) -> pd.Series:
+    """Backtest-style HOT events: main tier, scored on the last closed 1h bar without OI (B_bt / X_bt from scan),
+    each new bar processed once, at most one event per coin per cooldown_h (first HOT hour, like
+    altscan.cycles.cooldown). Short D / long Q are only checked on these events."""
+    cooldown_h = cfg.cooldown_h if cooldown_h is None else cooldown_h
+    out = pd.Series(False, index=t.index)
+    if "B_bt" not in t or "bt_bar" not in t:
+        return out
+    main = t["tier"] != "small" if "tier" in t else pd.Series(True, index=t.index)
+    hot = pd.Series(False, index=t.index)
+    if cfg.hot_breakout is not None:
+        hot |= (t["B_bt"] >= cfg.hot_breakout) & (t["chg24_bt"] < cfg.hot_breakout_max_chg24)
+    if cfg.hot_combo is not None:
+        hot |= t["X_bt"] >= cfg.hot_combo
+    hot &= main
+    bars = pd.to_datetime(t["bt_bar"], utc=True)
+    done = store.get("bt_last_bar")
+    done = pd.Timestamp(done) if done else None
+    for sym in t.index[hot.fillna(False).to_numpy()]:
+        b = bars[sym]
+        if done is not None and b <= done:
+            continue                                  # this closed bar was already evaluated
+        last = store.get(f"bt_hot_{sym}")
+        if last is None or b - pd.Timestamp(last) >= pd.Timedelta(hours=cooldown_h):
+            out[sym] = True
+            store.set(f"bt_hot_{sym}", b.isoformat())
+    if bars.notna().any():
+        newest = bars.max()
+        if done is None or newest > done:
+            store.set("bt_last_bar", newest.isoformat())
+    return out
+
+
 def fade_mask(t: pd.DataFrame, long_hot: pd.Series, alt7d: float, cfg,
               usdtd_30d: Optional[float] = None) -> pd.Series:
     """Short "D" candidates among long-HOT rows (long_hot: bool Series over t)."""

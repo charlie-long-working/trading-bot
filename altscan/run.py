@@ -34,7 +34,7 @@ from altscan.config import CFG, DATA_DIR, Config
 from altscan.scan import UniverseCache, print_table, run_scan
 from altscan.seasons import SeasonCache, allowed, format_season, season_tag
 from altscan.macro import MacroCache
-from altscan.screener import (McapCache, add_mcap, add_positioning, fade_mask, levels, long_gate,
+from altscan.screener import (McapCache, add_mcap, add_positioning, bt_hot_events, fade_mask, levels, long_gate,
                                squeeze_mask)
 from altscan.score import fast_mask, hot_kind
 from altscan.store import Store, stats
@@ -102,10 +102,14 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
     kinds = hot_kind(t, replace(cfg, hot_fast=None) if "F" in shadow else cfg)
     long_hot = hot_kind(t, replace(cfg, hot_fast=None)) != ""
     reg = market_regime(t)
+    # short D / long Q exactly as backtested: first backtest-style HOT (closed 1h bar, no OI) per coin per 6h
+    bt_hot = bt_hot_events(t, store, cfg)
+    main_tier = t["tier"] != "small" if "tier" in t else pd.Series(True, index=t.index)
+    alt7d_bt = float(t.loc[main_tier, "chg168_bt"].median()) if "chg168_bt" in t else reg["alt7d"]
     # long/short ratios only for HOT candidates (3 requests each)
-    t = add_positioning(client, t, list(t.index[(kinds != "") | long_hot]))
-    fade = fade_mask(t, long_hot, reg["alt7d"], cfg, usdtd30)
-    squeeze = squeeze_mask(t, long_hot, reg["alt7d"], btc_up, cfg)
+    t = add_positioning(client, t, list(t.index[(kinds != "") | long_hot | bt_hot]))
+    fade = fade_mask(t, bt_hot, alt7d_bt, cfg, usdtd30)
+    squeeze = squeeze_mask(t, bt_hot, alt7d_bt, btc_up, cfg)
     gate = long_gate(t, cfg)
     cand = t[(kinds != "").to_numpy()].assign(kind=kinds[kinds != ""]).sort_values("X", ascending=False)
     cand = cand[~(fade | squeeze).reindex(cand.index).fillna(False).to_numpy()]   # D / Q win over long HOT
@@ -150,10 +154,10 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
             if mode == "alert":
                 ids.append(sid)
                 to_trade.append((sid, sym, kind, lv, _f(r.get("qv24")) or 0.0))
-                blocks.append(format_fade(sym, r, lv, reg["alt7d"], btc_note, kind=kind, usdtd_30d=usdtd30,
+                blocks.append(format_fade(sym, r, lv, alt7d_bt, btc_note, kind=kind, usdtd_30d=usdtd30,
                                           btc_sma50=btc_vs50))
     store.set("strategy_state", json.dumps({
-        "ts": f"{now_vn():%d/%m %H:%M}", "alt7d": round(float(reg["alt7d"]), 2), "usdtd_30d": usdtd30,
+        "ts": f"{now_vn():%d/%m %H:%M}", "alt7d": round(float(alt7d_bt), 2), "usdtd_30d": usdtd30,
         "btc_vs50": None if btc_vs50 is None else round(btc_vs50, 2)}))
     if blocks:
         ok = deliver(split_messages(blocks, hot_header(len(blocks), track)), send, dry_run)
@@ -182,8 +186,8 @@ def cycle(client: BinanceFutures, store: Store, cfg: Config, cache: UniverseCach
                 tags=", ".join(x for x in (r["tags"], "shadow") if x), sectors=r["sectors"], sent=0)
             n_shadow += 1
     log.info("HOT %d sent (%d long candidates, %d rejected by gate), 15m shadow %d, short D %d, long Q %d "
-             "(alt7d %.1f%%, USDT.D 30d %s, BTC vs SMA50 %s), season %s blocked %d", n_hot, len(cand), len(rejected),
-             n_shadow, n_fade, n_sq, reg["alt7d"], usdtd30, None if btc_vs50 is None else round(btc_vs50, 1),
+             "(bt HOT %d, alt7d %.1f%%, USDT.D 30d %s, BTC vs SMA50 %s), season %s blocked %d", n_hot, len(cand), len(rejected),
+             n_shadow, n_fade, n_sq, int(bt_hot.sum()), alt7d_bt, usdtd30, None if btc_vs50 is None else round(btc_vs50, 1),
              season.season if season else "-", n_season_blk)
 
     # ---------------------------------------------------------------- outcomes
