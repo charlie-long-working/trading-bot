@@ -89,6 +89,32 @@ closed bar is evaluated once (meta `bt_last_bar`, `bt_hot_<symbol>`). D/Q use th
 Parity check on real history (`parity.py`, 5 past hours with 24 study HOT events): B is identical, X is within
 0.3–1.6 points, and 23 of 24 HOT flags match. The one mismatch sits at X ≈ 70, because live features only see 499 1h bars.
 
+## Old selection kept on OKX demo (from 2026-12-10 12:26 VN)
+
+The old selection (HOT scored with OI, checked every scan) runs on the OKX demo account (`ALTSCAN_SHADOW_TRADE=okx-demo`)
+as kinds `DO` / `QO`. Those signals are logged and tracked but never alerted. That executor has no pause guard, so demo
+losses cannot pause real trading. The new selection (`D` / `Q`) trades on Binance live.
+Telegram `/sosanh` and the 08:00 report compare signal outcomes (all coins) and real fills (trades table: `mode` live vs
+okx-demo) from `account.COMPARE_SINCE`.
+
+## Research 2026-12-10: smart money and entry timing (not live)
+
+Binance Vision metrics at the signal close, on the backtest-faithful events (`smart.py`, `smart2.py`). Thresholds were
+picked on 2021-11 → 2024-05 and checked on 2024-06 → 2026-12:
+
+| Short D filter | 21–24 avg/trade | 24–26 (out of sample) | Last 12 months |
+|---|---|---|---|
+| none (live) | +2.06% (355) | +1.04% (550) | +0.49% (227) |
+| top-trader accounts L/S > 1.65 | +2.92% | +1.42% | +0.86% |
+| taker buy/sell 1h ≤ 1.32 | +2.68% | +1.25% | +1.01% |
+| both | +3.47% (164) | +1.69% (375) | +1.59% (146) |
+
+Portfolio with both filters: 24–26 $14.8k → $17.1k with DD −33% → −28%; last 12 months $3.3k → $4.8k; but 21–24 is lower
+($16.1k → $11.8k, fewer trades to compound). Top traders' position-ratio change and funding were not stable across
+halves. Long Q has too few trades (~35 per bucket) to filter.
+Entry timing for short D: waiting 1–2h is worse (+0.73% / +0.49% vs +1.04% in 24–26). A limit order 2% above the signal
+helps per trade (+1.61%) but fills only ~65% of signals. Waiting for the first red 1h bar is no better.
+
 ## Files
 
 `research/altscan_strategy_dl/`:
